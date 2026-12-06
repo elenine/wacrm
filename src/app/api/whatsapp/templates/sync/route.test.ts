@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const templateUpdates: { patch: Record<string, unknown>; id: unknown }[] = []
 const templateInserts: Record<string, unknown>[] = []
-let localTemplates: { id: string }[] = []
+let localTemplates: { id: string; waba_id?: string | null }[] = []
+let whatsappConfigs: Record<string, unknown>[] = [
+  { id: 'cfg-1', account_id: 'acct-1', phone_number_id: 'pn-1', waba_id: 'WABA-1', access_token: 'enc', is_default: true },
+]
 
 function makeSupabaseMock() {
   function builder(table: string) {
@@ -16,15 +19,18 @@ function makeSupabaseMock() {
         case 'accounts':
           return { data: { id: 'acct-1', name: 'Acme' }, error: null }
         case 'whatsapp_config':
-          return {
-            data: { id: 'cfg-1', account_id: 'acct-1', waba_id: 'WABA-1', access_token: 'enc' },
-            error: null,
-          }
+          return { data: whatsappConfigs[0] ?? null, error: null }
         case 'message_templates':
           return { data: localTemplates, error: null }
         default:
           return { data: null, error: null }
       }
+    }
+
+    const listResult = () => {
+      if (table === 'whatsapp_config') return { data: whatsappConfigs, error: null }
+      if (table === 'message_templates' && !pendingUpdate) return result()
+      return { data: null, error: null }
     }
 
     const b: Record<string, unknown> = {}
@@ -54,8 +60,7 @@ function makeSupabaseMock() {
       }
       return result()
     })
-    b.then = (resolve: (v: unknown) => unknown) =>
-      resolve(pendingUpdate || table !== 'message_templates' ? { data: null, error: null } : result())
+    b.then = (resolve: (v: unknown) => unknown) => resolve(listResult())
     return b
   }
 
@@ -96,6 +101,9 @@ beforeEach(() => {
   templateUpdates.length = 0
   templateInserts.length = 0
   localTemplates = []
+  whatsappConfigs = [
+    { id: 'cfg-1', account_id: 'acct-1', phone_number_id: 'pn-1', waba_id: 'WABA-1', access_token: 'enc', is_default: true },
+  ]
   supabaseMock = makeSupabaseMock()
   vi.stubGlobal(
     'fetch',
@@ -145,5 +153,38 @@ describe('POST /api/whatsapp/templates/sync', () => {
 
     expect(body).toMatchObject({ success: true, updated: 1, errors: [] })
     expect(templateUpdates[0].id).toBe('newest')
+  })
+
+  it('syncs each distinct WABA once and respects optional whatsapp_config_id filter', async () => {
+    whatsappConfigs = [
+      { id: 'cfg-1', account_id: 'acct-1', phone_number_id: 'pn-1', waba_id: 'WABA-1', access_token: 'enc', is_default: true },
+      { id: 'cfg-1b', account_id: 'acct-1', phone_number_id: 'pn-1b', waba_id: 'WABA-1', access_token: 'enc', is_default: false },
+      { id: 'cfg-2', account_id: 'acct-1', phone_number_id: 'pn-2', waba_id: 'WABA-2', access_token: 'enc', is_default: false },
+    ]
+    const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ data: [META_TEMPLATE] }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchSpy)
+
+    const allRes = await POST(
+      new Request('http://localhost/api/whatsapp/templates/sync', { method: 'POST' }),
+    )
+    const allBody = await allRes.json()
+    expect(allBody).toMatchObject({ success: true, total: 2, inserted: 2 })
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
+    expect(templateInserts.map((r) => r.waba_id)).toEqual(['WABA-1', 'WABA-2'])
+
+    fetchSpy.mockClear()
+    templateInserts.length = 0
+
+    const oneRes = await POST(
+      new Request('http://localhost/api/whatsapp/templates/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ whatsapp_config_id: 'cfg-2' }),
+      }),
+    )
+    const oneBody = await oneRes.json()
+    expect(oneBody).toMatchObject({ success: true, total: 1, inserted: 1 })
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    expect(templateInserts[0].waba_id).toBe('WABA-2')
   })
 })

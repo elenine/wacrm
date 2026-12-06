@@ -17,6 +17,7 @@ import {
   StickyNote,
   Plus,
   X,
+  Languages,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,12 @@ import { useLocale, useTranslations } from "next-intl";
 import { getDateLocale } from "@/i18n/date-locale";
 import { contactHandle } from "@/lib/whatsapp/wa-identity";
 import { addContactTag, deleteContactTag } from "@/lib/contacts/tag-api";
+import {
+  LANGUAGE_META,
+  PREFERRED_LANGUAGES,
+  toPreferredLanguage,
+  type PreferredLanguage,
+} from "@/lib/language/preferred-language";
 
 interface ContactSidebarProps {
   contact: Contact | null;
@@ -55,14 +62,24 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
   const [savingTags, setSavingTags] = useState(false);
   const [newNote, setNewNote] = useState("");
   const [addingNote, setAddingNote] = useState(false);
+  // Preferred language (migration 061). The `contact` prop comes from
+  // the conversation list and can be stale (the customer may have just
+  // tapped the WhatsApp picker), so a fresh value fetched / saved here
+  // overrides it — keyed by contact id so switching threads never shows
+  // the previous customer's language.
+  const [languageOverride, setLanguageOverride] = useState<{
+    contactId: string;
+    language: PreferredLanguage | null;
+  } | null>(null);
+  const [savingLanguage, setSavingLanguage] = useState(false);
 
   const fetchContactData = useCallback(async () => {
     if (!contact) return;
 
     const supabase = createClient();
 
-    // Fetch deals, notes, and tags in parallel
-    const [dealsRes, notesRes, tagsRes, allTagsRes] = await Promise.all([
+    // Fetch deals, notes, tags, and the current language in parallel
+    const [dealsRes, notesRes, tagsRes, allTagsRes, languageRes] = await Promise.all([
       supabase
         .from("deals")
         .select("*, stage:pipeline_stages(*)")
@@ -78,8 +95,19 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
         .select("id, tag_id, tags(*)")
         .eq("contact_id", contact.id),
       supabase.from("tags").select("*").order("name"),
+      supabase
+        .from("contacts")
+        .select("preferred_language")
+        .eq("id", contact.id)
+        .maybeSingle(),
     ]);
 
+    if (languageRes.data) {
+      setLanguageOverride({
+        contactId: contact.id,
+        language: toPreferredLanguage(languageRes.data.preferred_language),
+      });
+    }
     if (dealsRes.data) setDeals(dealsRes.data);
     if (notesRes.data) setNotes(notesRes.data);
     if (allTagsRes.data) setAllTags(allTagsRes.data as Tag[]);
@@ -118,6 +146,41 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
       setSavingTags(false);
     }
   }, [contact, fetchContactData, savingTags, tags, tSidebar]);
+
+  const currentLanguage: PreferredLanguage | null =
+    contact && languageOverride?.contactId === contact.id
+      ? languageOverride.language
+      : toPreferredLanguage(contact?.preferred_language);
+
+  const handleSetLanguage = useCallback(
+    async (language: PreferredLanguage) => {
+      if (!contact || savingLanguage || language === currentLanguage) return;
+      const previous = currentLanguage;
+      // Optimistic — roll back if the write fails.
+      setLanguageOverride({ contactId: contact.id, language });
+      setSavingLanguage(true);
+      try {
+        const supabase = createClient();
+        const { error } = await supabase
+          .from("contacts")
+          .update({ preferred_language: language })
+          .eq("id", contact.id);
+        if (error) throw new Error(error.message);
+        toast.success(
+          tSidebar("languageUpdated", {
+            language: LANGUAGE_META[language].nativeName,
+          }),
+        );
+      } catch (error) {
+        console.error("Failed to update contact language from inbox:", error);
+        setLanguageOverride({ contactId: contact.id, language: previous });
+        toast.error(tSidebar("languageUpdateFailed"));
+      } finally {
+        setSavingLanguage(false);
+      }
+    },
+    [contact, currentLanguage, savingLanguage, tSidebar],
+  );
 
   const handleCopyPhone = useCallback(async () => {
     // Copies whatever the row displays — a BSUID-only contact has no
@@ -220,6 +283,48 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
                 <Mail className="h-4 w-4 text-muted-foreground" />
                 <span className="truncate">{contact.email}</span>
               </div>
+            )}
+          </div>
+
+          {/* Preferred language (English / Sinhala / Tamil) */}
+          <div className="mt-4">
+            <div className="flex items-center gap-2 px-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+              <Languages className="h-3 w-3" />
+              {tSidebar("language")}
+            </div>
+            <div
+              role="group"
+              aria-label={tSidebar("language")}
+              className="mt-2 flex gap-1 px-1"
+            >
+              {PREFERRED_LANGUAGES.map((lang) => {
+                const active = currentLanguage === lang;
+                const disabled = !canManageContactTags || savingLanguage;
+                return (
+                  <button
+                    key={lang}
+                    type="button"
+                    aria-pressed={active}
+                    title={LANGUAGE_META[lang].nativeName}
+                    onClick={() => void handleSetLanguage(lang)}
+                    disabled={disabled}
+                    style={{ cursor: disabled ? "not-allowed" : "pointer" }}
+                    className={cn(
+                      "flex-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors disabled:opacity-60",
+                      active
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-border text-muted-foreground hover:bg-muted",
+                    )}
+                  >
+                    {LANGUAGE_META[lang].shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+            {!currentLanguage && (
+              <p className="mt-1 px-1 text-[11px] text-muted-foreground">
+                {tSidebar("languageNotSet")}
+              </p>
             )}
           </div>
 

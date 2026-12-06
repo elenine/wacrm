@@ -39,6 +39,9 @@ const h = vi.hoisted(() => ({
     /** Patches applied to an existing `contacts` row. */
     contactUpdates: [] as Record<string, unknown>[],
     whatsappConfigLookups: [] as { columns: string; value: unknown }[],
+    whatsappConfigsByPhone: {} as Record<string, Record<string, unknown>>,
+    conversationInserts: [] as Record<string, unknown>[],
+    existingConversations: null as Record<string, unknown>[] | null,
     /** broadcast_recipients row the status webhook targets. */
     broadcastRecipient: null as { id: string; status: string } | null,
     /** Patches applied to that broadcast_recipients row. */
@@ -64,9 +67,17 @@ vi.mock('@supabase/supabase-js', () => ({
             select: (columns: string) => ({
               eq: (_column: string, value: unknown) => {
                 h.state.whatsappConfigLookups.push({ columns, value })
+                const matched = h.state.whatsappConfigsByPhone[String(value)]
+                if (Object.keys(h.state.whatsappConfigsByPhone).length > 0) {
+                  return Promise.resolve({
+                    data: matched ? [matched] : [],
+                    error: null,
+                  })
+                }
                 return Promise.resolve({
                   data: [
                     {
+                      id: 'cfg-1',
                       account_id: 'acc-1',
                       user_id: 'user-1',
                       access_token: 'enc',
@@ -78,22 +89,46 @@ vi.mock('@supabase/supabase-js', () => ({
               },
             }),
           }
-        case 'conversations':
-          // findOrCreateConversation: select().eq().eq().order().limit()
-          return {
-            select: () => ({
-              eq: () => ({
-                eq: () => ({
-                  order: () => ({
-                    limit: () =>
-                      Promise.resolve({
-                        data: [h.state.conversation],
-                        error: null,
-                      }),
-                  }),
-                }),
-              }),
+        case 'conversations': {
+          // findOrCreateConversation: select().eq().eq()[.eq()].order().limit()
+          const convLookup = (filters: Record<string, unknown> = {}) => ({
+            eq: (col: string, val: unknown) => convLookup({ ...filters, [col]: val }),
+            order: () => ({
+              limit: () => {
+                if (h.state.existingConversations !== null) {
+                  const matched = h.state.existingConversations.filter(
+                    (c) =>
+                      (!filters.whatsapp_config_id ||
+                        c.whatsapp_config_id === filters.whatsapp_config_id),
+                  )
+                  return Promise.resolve({ data: matched, error: null })
+                }
+                return Promise.resolve({
+                  data: [h.state.conversation],
+                  error: null,
+                })
+              },
             }),
+          })
+          return {
+            select: () => convLookup(),
+            insert: (row: Record<string, unknown>) => {
+              h.state.conversationInserts.push(row)
+              return {
+                select: () => ({
+                  single: () =>
+                    Promise.resolve({
+                      data: {
+                        id: `conv-${h.state.conversationInserts.length}`,
+                        unread_count: 0,
+                        account_id: 'acc-1',
+                        ...row,
+                      },
+                      error: null,
+                    }),
+                }),
+              }
+            },
             update: () => ({
               eq: () => ({
                 is: () => ({
@@ -110,6 +145,7 @@ vi.mock('@supabase/supabase-js', () => ({
               }),
             }),
           }
+        }
         case 'broadcast_recipients':
           return {
             select: () => ({
@@ -1227,5 +1263,52 @@ describe('inbound webhook: first_inbound_message fires once', () => {
     h.state.messageUpsertResult = []
     await runWebhook()
     expect(h.state.firstInboundClaims).toBe(0)
+  })
+})
+
+describe('multi-WhatsApp inbound routing', () => {
+  it('creates separate conversations per receiving whatsapp_config_id for the same contact', async () => {
+    h.state.whatsappConfigsByPhone = {
+      'pn-1': { id: 'cfg-1', account_id: 'acc-1', user_id: 'user-1', access_token: 'enc', mirror_inbound_media: false },
+      'pn-2': { id: 'cfg-2', account_id: 'acc-1', user_id: 'user-1', access_token: 'enc', mirror_inbound_media: false },
+    }
+    h.state.existingConversations = []
+    h.state.conversationInserts = []
+
+    const signAndPost = async (phoneNumberId: string, msgId: string) => {
+      const payload = JSON.stringify({
+        entry: [
+          {
+            id: 'waba-1',
+            changes: [
+              {
+                field: 'messages',
+                value: {
+                  messaging_product: 'whatsapp',
+                  metadata: { display_phone_number: '15550001111', phone_number_id: phoneNumberId },
+                  contacts: [{ wa_id: '15551230000', profile: { name: 'Ada' } }],
+                  messages: [{ ...TEXT_MESSAGE, id: msgId }],
+                },
+              },
+            ],
+          },
+        ],
+      })
+      const sig = 'sha256=stub'
+      await POST(signedPost(payload))
+      for (const cb of h.state.afterCallbacks) await cb()
+      h.state.afterCallbacks = []
+    }
+
+    await signAndPost('pn-1', 'wamid.CH1')
+    await signAndPost('pn-2', 'wamid.CH2')
+
+    expect(h.state.conversationInserts).toHaveLength(2)
+    expect(h.state.conversationInserts.map((c) => c.whatsapp_config_id)).toEqual([
+      'cfg-1',
+      'cfg-2',
+    ])
+    h.state.whatsappConfigsByPhone = {}
+    h.state.existingConversations = null
   })
 })

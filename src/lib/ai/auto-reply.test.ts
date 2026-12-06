@@ -269,6 +269,21 @@ describe('dispatchInboundToAiReply — typing indicator (#527)', () => {
     expect(h.engineSendText).toHaveBeenCalledTimes(1)
   })
 
+  it('passes conversation whatsapp_config_id when loading typing credentials', async () => {
+    h.state.conv = {
+      assigned_agent_id: null,
+      ai_autoreply_disabled: false,
+      ai_reply_count: 0,
+      whatsapp_config_id: 'cfg-2',
+    }
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.loadAccountMetaCredentials).toHaveBeenCalledWith(
+      expect.anything(),
+      'acct-1',
+      'cfg-2',
+    )
+  })
+
   it('still sends the reply when the indicator request fails', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     h.sendTypingIndicator.mockRejectedValue(new Error('Meta API error: 400'))

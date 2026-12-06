@@ -9,6 +9,8 @@ export interface PhoneHealth {
   displayPhoneNumber: string | null
   quality: QualityRating
   limit: MessagingLimit | null
+  connectedCount?: number
+  totalCount?: number
 }
 
 export function parseQualityRating(raw: string | null | undefined): QualityRating {

@@ -13,10 +13,14 @@ import {
   Zap,
   AlertTriangle,
   RotateCcw,
+  Plus,
+  Star,
+  Phone,
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
 import { useTranslations } from 'next-intl';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -30,6 +34,10 @@ import {
   AccordionTrigger,
   AccordionContent,
 } from '@/components/ui/accordion';
+import {
+  formatWhatsAppAccountLabel,
+  sortWhatsAppConfigs,
+} from '@/lib/whatsapp/config-lookup';
 import type { WhatsAppConfig as WhatsAppConfigType } from '@/types';
 
 const MASKED_TOKEN = '••••••••••••••••';
@@ -78,9 +86,14 @@ export function WhatsAppConfig() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [savingLabel, setSavingLabel] = useState(false);
+  const [settingDefault, setSettingDefault] = useState(false);
   const [testing, setTesting] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [showToken, setShowToken] = useState(false);
+  const [configs, setConfigs] = useState<WhatsAppConfigType[]>([]);
+  const [selectedConfigId, setSelectedConfigId] = useState<string | null>(null);
+  const [isCreating, setIsCreating] = useState(false);
   const [config, setConfig] = useState<WhatsAppConfigType | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('unknown');
   const [resetReason, setResetReason] = useState<ResetReason>(null);
@@ -90,14 +103,9 @@ export function WhatsAppConfig() {
   const [statusMeta, setStatusMeta] = useState<MetaErrorMeta | null>(null);
   const [saveFailure, setSaveFailure] = useState<MetaFailure | null>(null);
   const [wabaSubscription, setWabaSubscription] = useState<WabaSubscription | null>(null);
-  // Guards against re-hydrating the form when the load effect below
-  // re-runs for reasons unrelated to actually switching accounts —
-  // e.g. Supabase's onAuthStateChange fires a token refresh (new
-  // `user` object, profileLoading flips true/false) when the browser
-  // tab regains focus. Without this, that churn calls fetchConfig()
-  // again and overwrites whatever the user typed but hadn't saved yet.
   const loadedAccountIdRef = useRef<string | null>(null);
 
+  const [label, setLabel] = useState('');
   const [phoneNumberId, setPhoneNumberId] = useState('');
   const [wabaId, setWabaId] = useState('');
   const [accessToken, setAccessToken] = useState('');
@@ -115,6 +123,10 @@ export function WhatsAppConfig() {
   // a viewer's toggle would match zero rows and appear to work.
   const [mirrorMedia, setMirrorMedia] = useState(true);
   const [savingMirror, setSavingMirror] = useState(false);
+  // Language picker (migration 061) — same direct-write pattern as the
+  // media mirror switch above, for the same reasons.
+  const [languagePicker, setLanguagePicker] = useState(false);
+  const [savingLanguagePicker, setSavingLanguagePicker] = useState(false);
 
   // True once /register has succeeded on Meta's side (timestamp set
   // in the row). When false, the saved config is metadata-only and
@@ -140,98 +152,114 @@ export function WhatsAppConfig() {
       ? `${window.location.origin}/api/whatsapp/webhook`
       : '';
 
-  const fetchConfig = useCallback(async (acctId: string) => {
-    setLoading(true);
+  const applyConfigToForm = useCallback((data: WhatsAppConfigType | null) => {
+    if (data) {
+      setConfig(data);
+      setSelectedConfigId(data.id);
+      setLabel(data.label || '');
+      setPhoneNumberId(data.phone_number_id || '');
+      setWabaId(data.waba_id || '');
+      setAccessToken(MASKED_TOKEN);
+      setVerifyToken(data.verify_token ? MASKED_TOKEN : '');
+      setVerifyEdited(false);
+      setPin('');
+      setTokenEdited(false);
+      setMirrorMedia(data.mirror_inbound_media !== false);
+      setLanguagePicker(data.language_picker_enabled === true);
+    } else {
+      setConfig(null);
+      setSelectedConfigId(null);
+      setLabel('');
+      setPhoneNumberId('');
+      setWabaId('');
+      setAccessToken('');
+      setVerifyToken('');
+      setPin('');
+      setTokenEdited(false);
+      setVerifyEdited(false);
+      setMirrorMedia(true);
+      setLanguagePicker(false);
+    }
+    setRegistrationProbe(null);
+    setSaveFailure(null);
+  }, []);
+
+  const checkHealthForConfig = useCallback(async (cfgId: string | null) => {
+    if (!cfgId) {
+      setConnectionStatus('disconnected');
+      setResetReason(null);
+      setStatusMessage('');
+      setStatusMeta(null);
+      setWabaSubscription(null);
+      return;
+    }
     try {
-      // Load form values from Supabase (shows what's in DB).
-      // Switched from `user_id` (which would only match the row's
-      // original author) to `account_id` so every member of the
-      // account sees the same saved configuration. UNIQUE(account_id)
-      // on the table guarantees the .maybeSingle() return type
-      // remains accurate.
-      const { data, error } = await supabase
-        .from('whatsapp_config')
-        .select('*')
-        .eq('account_id', acctId)
-        .maybeSingle();
+      const res = await fetch(`/api/whatsapp/config?id=${encodeURIComponent(cfgId)}`, {
+        method: 'GET',
+      });
+      const payload = await res.json();
 
-      if (error) {
-        console.error('Failed to load config row:', error);
-      }
-
-      if (data) {
-        setConfig(data);
-        setPhoneNumberId(data.phone_number_id || '');
-        setWabaId(data.waba_id || '');
-        setAccessToken(MASKED_TOKEN);
-        // Same treatment as the access token: the row carries the encrypted
-        // value, which is enough to know one exists. Show a mask instead of
-        // an empty box so nobody concludes the token was never saved.
-        setVerifyToken(data.verify_token ? MASKED_TOKEN : '');
-        setVerifyEdited(false);
-        setPin('');
-        setTokenEdited(false);
-        // Undefined on a row read before migration 039 — treat that as
-        // on, matching the webhook's own default.
-        setMirrorMedia(data.mirror_inbound_media !== false);
-      } else {
-        setConfig(null);
-        setPhoneNumberId('');
-        setWabaId('');
-        setAccessToken('');
-        setVerifyToken('');
-        setPin('');
-        setTokenEdited(false);
-        setVerifyEdited(false);
-        setMirrorMedia(true);
-      }
-      // Clear any stale probe result when reloading the row.
-      setRegistrationProbe(null);
-
-      // Then verify health via the API (decrypts token + pings Meta)
-      if (data) {
-        try {
-          const res = await fetch('/api/whatsapp/config', { method: 'GET' });
-          const payload = await res.json();
-
-          if (payload.connected) {
-            setConnectionStatus('connected');
-            setResetReason(null);
-            setStatusMessage('');
-            setStatusMeta(null);
-            setWabaSubscription(payload.waba_subscription ?? null);
-          } else {
-            setConnectionStatus('disconnected');
-            setResetReason(payload.needs_reset ? 'token_corrupted' : payload.reason === 'meta_api_error' ? 'meta_api_error' : null);
-            setStatusMessage(payload.message || '');
-            setStatusMeta(payload.meta ?? null);
-            setWabaSubscription(null);
-          }
-        } catch (err) {
-          console.error('Health check failed:', err);
-          setConnectionStatus('disconnected');
-        }
-      } else {
-        setConnectionStatus('disconnected');
+      if (payload.connected) {
+        setConnectionStatus('connected');
         setResetReason(null);
         setStatusMessage('');
         setStatusMeta(null);
+        setWabaSubscription(payload.waba_subscription ?? null);
+      } else {
+        setConnectionStatus('disconnected');
+        setResetReason(
+          payload.needs_reset
+            ? 'token_corrupted'
+            : payload.reason === 'meta_api_error'
+              ? 'meta_api_error'
+              : null,
+        );
+        setStatusMessage(payload.message || '');
+        setStatusMeta(payload.meta ?? null);
         setWabaSubscription(null);
       }
     } catch (err) {
-      console.error('fetchConfig error:', err);
-      toast.error(t('loadFailed'));
-    } finally {
-      setLoading(false);
+      console.error('Health check failed:', err);
+      setConnectionStatus('disconnected');
     }
-  }, [supabase, t]);
+  }, []);
+
+  const fetchConfig = useCallback(
+    async (acctId: string, preferredId?: string | null) => {
+      setLoading(true);
+      try {
+        const { data, error } = await supabase
+          .from('whatsapp_config')
+          .select('*')
+          .eq('account_id', acctId);
+
+        if (error) {
+          console.error('Failed to load config rows:', error);
+        }
+
+        const sorted = sortWhatsAppConfigs((data ?? []) as WhatsAppConfigType[]);
+        setConfigs(sorted);
+
+        const targetId = preferredId !== undefined ? preferredId : selectedConfigId;
+        const selected =
+          (targetId ? sorted.find((c) => c.id === targetId) : null) ??
+          sorted[0] ??
+          null;
+
+        setIsCreating(false);
+        applyConfigToForm(selected);
+        await checkHealthForConfig(selected?.id ?? null);
+      } catch (err) {
+        console.error('fetchConfig error:', err);
+        toast.error(t('loadFailed'));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [supabase, t, selectedConfigId, applyConfigToForm, checkHealthForConfig],
+  );
 
   useEffect(() => {
-    // Need both the auth session (`!authLoading`) AND the profile
-    // (`!profileLoading`, which carries `accountId`). Without the
-    // second guard, the effect would fire with `accountId === null`
-    // for the first render window and bail without ever retrying
-    // once the profile arrives.
     if (authLoading || profileLoading) return;
     if (!user || !accountId) {
       loadedAccountIdRef.current = null;
@@ -240,13 +268,88 @@ export function WhatsAppConfig() {
     }
     if (loadedAccountIdRef.current === accountId) return;
     loadedAccountIdRef.current = accountId;
-    fetchConfig(accountId);
+    fetchConfig(accountId, null);
   }, [authLoading, profileLoading, user?.id, accountId, fetchConfig]);
+
+  async function handleSelectConfig(cfg: WhatsAppConfigType) {
+    setIsCreating(false);
+    applyConfigToForm(cfg);
+    setTesting(true);
+    try {
+      await checkHealthForConfig(cfg.id);
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  function handleStartCreate() {
+    setIsCreating(true);
+    applyConfigToForm(null);
+    setConnectionStatus('disconnected');
+    setResetReason(null);
+    setStatusMessage('');
+    setStatusMeta(null);
+    setWabaSubscription(null);
+  }
+
+  function handleCancelCreate() {
+    setIsCreating(false);
+    const fallback = configs[0] ?? null;
+    applyConfigToForm(fallback);
+    void checkHealthForConfig(fallback?.id ?? null);
+  }
+
+  async function handleSaveLabel() {
+    if (!config || !accountId || savingLabel) return;
+    setSavingLabel(true);
+    try {
+      const nextLabel = label.trim() || null;
+      const res = await fetch('/api/whatsapp/config', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: config.id, label: nextLabel }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || t('labelSaveFailed'));
+      }
+      const updated = { ...config, label: nextLabel };
+      setConfig(updated);
+      setConfigs((prev) => prev.map((c) => (c.id === config.id ? updated : c)));
+      toast.success(t('labelSaved'));
+    } catch (error) {
+      console.error('Failed to update account label:', error);
+      toast.error(error instanceof Error ? error.message : t('labelSaveFailed'));
+    } finally {
+      setSavingLabel(false);
+    }
+  }
+
+  async function handleSetDefault(cfgId: string) {
+    if (!accountId || settingDefault) return;
+    setSettingDefault(true);
+    try {
+      const res = await fetch('/api/whatsapp/config', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: cfgId, is_default: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || t('setDefaultFailed'));
+      }
+      toast.success(t('setDefaultSuccess'));
+      await fetchConfig(accountId, cfgId);
+    } catch (error) {
+      console.error('Failed to set default WhatsApp account:', error);
+      toast.error(error instanceof Error ? error.message : t('setDefaultFailed'));
+    } finally {
+      setSettingDefault(false);
+    }
+  }
 
   async function handleToggleMirrorMedia(next: boolean) {
     if (!config || !accountId || savingMirror) return;
-    // Optimistic — the switch should feel instant; a failure rolls it
-    // back rather than leaving the UI ahead of the row.
     const previous = mirrorMedia;
     setMirrorMedia(next);
     setSavingMirror(true);
@@ -254,15 +357,42 @@ export function WhatsAppConfig() {
       const { error } = await supabase
         .from('whatsapp_config')
         .update({ mirror_inbound_media: next })
+        .eq('id', config.id)
         .eq('account_id', accountId);
       if (error) throw new Error(error.message);
-      setConfig({ ...config, mirror_inbound_media: next });
+      const updated = { ...config, mirror_inbound_media: next };
+      setConfig(updated);
+      setConfigs((prev) => prev.map((c) => (c.id === config.id ? updated : c)));
     } catch (error) {
       console.error('Failed to update media retention setting:', error);
       setMirrorMedia(previous);
       toast.error(t('mirrorInboundSaveFailed'));
     } finally {
       setSavingMirror(false);
+    }
+  }
+
+  async function handleToggleLanguagePicker(next: boolean) {
+    if (!config || !accountId || savingLanguagePicker) return;
+    const previous = languagePicker;
+    setLanguagePicker(next);
+    setSavingLanguagePicker(true);
+    try {
+      const { error } = await supabase
+        .from('whatsapp_config')
+        .update({ language_picker_enabled: next })
+        .eq('id', config.id)
+        .eq('account_id', accountId);
+      if (error) throw new Error(error.message);
+      const updated = { ...config, language_picker_enabled: next };
+      setConfig(updated);
+      setConfigs((prev) => prev.map((c) => (c.id === config.id ? updated : c)));
+    } catch (error) {
+      console.error('Failed to update language picker setting:', error);
+      setLanguagePicker(previous);
+      toast.error(t('languagePickerSaveFailed'));
+    } finally {
+      setSavingLanguagePicker(false);
     }
   }
 
@@ -279,7 +409,7 @@ export function WhatsAppConfig() {
       toast.error(t('wabaIdNotNumeric'));
       return;
     }
-    if (!config && (!accessToken.trim() || !tokenEdited)) {
+    if ((!config || isCreating) && (!accessToken.trim() || !tokenEdited)) {
       toast.error(t('accessTokenRequired'));
       return;
     }
@@ -287,34 +417,22 @@ export function WhatsAppConfig() {
     try {
       setSaving(true);
 
-      // Always POST through the API — it verifies with Meta and encrypts
-      // the access_token server-side with ENCRYPTION_KEY. Skipping this
-      // and writing direct to Supabase stores the token in plaintext,
-      // which then fails decryption on every subsequent health check.
       const payload: Record<string, unknown> = {
+        ...(isCreating ? { create_new: true } : config ? { id: config.id } : {}),
+        label: label.trim() || null,
         phone_number_id: phoneNumberId.trim(),
         waba_id: wabaId.trim() || null,
-        // Only sent when the user actually typed one. Left out otherwise
-        // (undefined is dropped from the JSON body) so the server keeps the
-        // stored token instead of nulling it — see resolveVerifyTokenForSave.
         ...(verifyEdited &&
         verifyToken.trim() &&
         verifyToken.trim() !== MASKED_TOKEN
           ? { verify_token: verifyToken.trim() }
           : {}),
-        // Optional — only sent when the user filled it in. The server
-        // requires it on first save or when changing numbers; for a
-        // simple token rotation, leaving it blank skips re-register.
         pin: pin.trim() || null,
       };
 
       if (tokenEdited && accessToken !== MASKED_TOKEN && accessToken.trim()) {
         payload.access_token = accessToken.trim();
-      } else if (config) {
-        // Existing config — reuse stored encrypted token by decrypting on the
-        // server. But our POST handler requires an access_token to verify
-        // with Meta. If the user didn't change the token, we need to signal
-        // that. Simplest: require token re-entry if they're updating.
+      } else if (config && !isCreating) {
         toast.error(t('reenterAccessToken'));
         setSaving(false);
         return;
@@ -329,9 +447,6 @@ export function WhatsAppConfig() {
       const data = await res.json();
 
       if (!res.ok) {
-        // The route names the failing step and which field to check
-        // (issue #505). Keep the details on screen — a toast is too
-        // short-lived to copy a trace id out of.
         setSaveFailure({
           message: data.error || t('saveFailed'),
           meta: data.meta ?? null,
@@ -342,12 +457,6 @@ export function WhatsAppConfig() {
       }
       setSaveFailure(null);
 
-      // The route now returns a structured outcome:
-      //   * registered=true   → number is live, events will flow
-      //   * registered=false  → credentials saved but /register
-      //                         failed; UI shows the specific error
-      //                         and a retry path. registration_error
-      //                         is human-readable from Meta.
       if (data.registered === false && data.registration_error) {
         setSaveFailure({
           message: t('savedButRegistrationFailed', { error: data.registration_error }),
@@ -358,10 +467,6 @@ export function WhatsAppConfig() {
           { duration: 12000 },
         );
       } else if (data.registration_skipped) {
-        // Credentials saved + verified, but /register was skipped
-        // because no PIN was supplied (e.g. a Meta test number).
-        // Don't claim the number is "Live" — point at the
-        // Registration status banner instead.
         toast.success(
           t('savedRegistrationSkipped'),
           { duration: 10000 },
@@ -373,13 +478,12 @@ export function WhatsAppConfig() {
             ? t('liveWithName', { name: data.phone_info.verified_name })
             : t('connectedGeneric'),
         );
-        // Clear the PIN so subsequent saves don't accidentally
-        // re-register (which would void the active subscription if
-        // the PIN became stale).
         setPin('');
       }
 
-      if (accountId) await fetchConfig(accountId);
+      if (accountId) {
+        await fetchConfig(accountId, (data.config_id as string | undefined) ?? config?.id ?? null);
+      }
     } catch (err) {
       console.error('Save error:', err);
       toast.error(t('saveFailed'));
@@ -389,9 +493,13 @@ export function WhatsAppConfig() {
   }
 
   async function handleTestConnection() {
+    if (!config) return;
     try {
       setTesting(true);
-      const res = await fetch('/api/whatsapp/config', { method: 'GET' });
+      const res = await fetch(
+        `/api/whatsapp/config?id=${encodeURIComponent(config.id)}`,
+        { method: 'GET' },
+      );
       const payload = await res.json();
 
       if (payload.connected) {
@@ -423,12 +531,14 @@ export function WhatsAppConfig() {
   }
 
   async function handleVerifyRegistration() {
+    if (!config) return;
     setVerifyingRegistration(true);
     setRegistrationProbe(null);
     try {
-      const res = await fetch('/api/whatsapp/config/verify-registration', {
-        method: 'GET',
-      });
+      const res = await fetch(
+        `/api/whatsapp/config/verify-registration?id=${encodeURIComponent(config.id)}`,
+        { method: 'GET' },
+      );
       const data = (await res.json()) as RegistrationProbe;
       setRegistrationProbe(data);
       if (data.live) {
@@ -439,7 +549,7 @@ export function WhatsAppConfig() {
           { duration: 8000 },
         );
       }
-      if (accountId) await fetchConfig(accountId);
+      if (accountId) await fetchConfig(accountId, config.id);
     } catch (err) {
       console.error('verify-registration failed:', err);
       toast.error(t('verifyEndpointUnreachable'));
@@ -449,13 +559,18 @@ export function WhatsAppConfig() {
   }
 
   async function handleReset() {
-    if (!confirm(t('resetConfirm'))) {
+    if (!config) return;
+    const isMulti = configs.length > 1;
+    if (!confirm(isMulti ? t('removeAccountConfirm') : t('resetConfirm'))) {
       return;
     }
 
     try {
       setResetting(true);
-      const res = await fetch('/api/whatsapp/config', { method: 'DELETE' });
+      const res = await fetch(
+        `/api/whatsapp/config?id=${encodeURIComponent(config.id)}`,
+        { method: 'DELETE' },
+      );
       const data = await res.json();
 
       if (!res.ok) {
@@ -463,20 +578,10 @@ export function WhatsAppConfig() {
         return;
       }
 
-      toast.success(t('resetDone'));
-      setConfig(null);
-      setPhoneNumberId('');
-      setWabaId('');
-      setAccessToken('');
-      setVerifyToken('');
-      setTokenEdited(false);
-      setVerifyEdited(false);
-      setConnectionStatus('disconnected');
-      setResetReason(null);
-      setStatusMessage('');
-      setStatusMeta(null);
-      setSaveFailure(null);
-      setWabaSubscription(null);
+      toast.success(isMulti ? t('removeAccountDone') : t('resetDone'));
+      if (accountId) {
+        await fetchConfig(accountId, null);
+      }
     } catch (err) {
       console.error('Reset error:', err);
       toast.error(t('resetFailed'));
@@ -544,10 +649,84 @@ export function WhatsAppConfig() {
       <SettingsPanelHead
         title={t("title")}
         description={t("description")}
+        action={
+          canEditSettings && configs.length > 0 && !isCreating ? (
+            <Button size="sm" onClick={handleStartCreate}>
+              <Plus className="size-4" />
+              {t('addAccount')}
+            </Button>
+          ) : undefined
+        }
       />
+
+      {configs.length > 0 && (
+        <div className="mb-6 space-y-2">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+              {t('accountsTitle')} ({configs.length})
+            </p>
+            {isCreating && (
+              <Button variant="ghost" size="sm" onClick={handleCancelCreate}>
+                {t('cancelNew')}
+              </Button>
+            )}
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {configs.map((item) => {
+              const isSelected = !isCreating && config?.id === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => void handleSelectConfig(item)}
+                  className={
+                    'flex items-start justify-between gap-2 rounded-lg border p-3 text-left transition-colors ' +
+                    (isSelected
+                      ? 'border-primary bg-primary/5 ring-1 ring-primary/30'
+                      : 'border-border bg-card hover:bg-muted/50')
+                  }
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={
+                          'size-2 shrink-0 rounded-full ' +
+                          (item.status === 'connected'
+                            ? 'bg-emerald-500'
+                            : 'bg-red-500')
+                        }
+                      />
+                      <span className="truncate text-sm font-medium text-foreground">
+                        {formatWhatsAppAccountLabel(item)}
+                      </span>
+                    </div>
+                    <p className="flex items-center gap-1 truncate text-xs text-muted-foreground">
+                      <Phone className="size-3 shrink-0" />
+                      {item.display_phone_number || item.phone_number_id}
+                    </p>
+                  </div>
+                  {item.is_default && (
+                    <Badge variant="outline" className="shrink-0 text-[10px]">
+                      {t('defaultBadge')}
+                    </Badge>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
       {/* Main config form */}
       <div className="space-y-6">
+        {isCreating && (
+          <Alert className="border-primary/40 bg-primary/5">
+            <AlertTitle className="text-foreground mb-0">
+              {t('addingNewAccount')}
+            </AlertTitle>
+          </Alert>
+        )}
         {/* Corrupted-token reset banner */}
         {showResetBanner && (
           <Alert className="bg-amber-950/40 border-amber-600/40">
@@ -742,12 +921,58 @@ export function WhatsAppConfig() {
         {/* API Credentials */}
         <Card>
           <CardHeader>
-            <CardTitle className="text-foreground">{t('apiCredentialsTitle')}</CardTitle>
-            <CardDescription className="text-muted-foreground">
-              {t('apiCredentialsDesc')}
-            </CardDescription>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <CardTitle className="text-foreground">{t('apiCredentialsTitle')}</CardTitle>
+                <CardDescription className="text-muted-foreground">
+                  {t('apiCredentialsDesc')}
+                </CardDescription>
+              </div>
+              {config && !isCreating && !config.is_default && canEditSettings && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleSetDefault(config.id)}
+                  disabled={settingDefault}
+                >
+                  {settingDefault ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <Star className="size-3.5" />
+                  )}
+                  {settingDefault ? t('settingDefault') : t('setAsDefault')}
+                </Button>
+              )}
+            </div>
           </CardHeader>
           <CardContent className="space-y-4">
+            <div className="space-y-2">
+              <Label className="text-muted-foreground">
+                {t('accountLabel')}
+                <span className="ml-1 text-muted-foreground">{t('optional')}</span>
+              </Label>
+              <div className="flex gap-2">
+                <Input
+                  placeholder={t('accountLabelPlaceholder')}
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                  maxLength={80}
+                  className="bg-muted border-border text-foreground placeholder:text-muted-foreground"
+                />
+                {config && !isCreating && canEditSettings && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => void handleSaveLabel()}
+                    disabled={savingLabel}
+                    className="shrink-0"
+                  >
+                    {savingLabel ? <Loader2 className="size-4 animate-spin" /> : t('saveLabel')}
+                  </Button>
+                )}
+              </div>
+            </div>
+
             <div className="space-y-2">
               <Label className="text-muted-foreground">{t('phoneNumberId')}</Label>
               <Input
@@ -916,6 +1141,36 @@ export function WhatsAppConfig() {
           </Card>
         )}
 
+        {/* Customer language picker (English / Sinhala / Tamil). */}
+        {config && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-foreground">{t('languageTitle')}</CardTitle>
+              <CardDescription className="text-muted-foreground">
+                {t('languageDesc')}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="flex items-center justify-between gap-4 rounded-md border border-border p-3">
+                <div>
+                  <p className="text-sm font-medium text-foreground">
+                    {t('languagePicker')}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {t('languagePickerDesc')}
+                  </p>
+                </div>
+                <Switch
+                  checked={languagePicker}
+                  onCheckedChange={handleToggleLanguagePicker}
+                  disabled={savingLanguagePicker || !canEditSettings}
+                  aria-label={t('languagePicker')}
+                />
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
         {/* Action Buttons */}
         <div className="flex flex-wrap gap-3">
           <Button
@@ -950,7 +1205,7 @@ export function WhatsAppConfig() {
               </>
             )}
           </Button>
-          {config && (
+          {config && !isCreating && (
             <Button
               variant="outline"
               onClick={handleReset}
@@ -965,7 +1220,7 @@ export function WhatsAppConfig() {
               ) : (
                 <>
                   <RotateCcw className="size-4" />
-                  {t('resetConfig')}
+                  {configs.length > 1 ? t('removeAccount') : t('resetConfig')}
                 </>
               )}
             </Button>

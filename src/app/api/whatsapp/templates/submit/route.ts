@@ -7,6 +7,7 @@ import {
   toErrorResponse,
 } from '@/lib/auth/account'
 import { decrypt } from '@/lib/whatsapp/encryption'
+import { resolveWhatsAppConfig } from '@/lib/whatsapp/config-lookup'
 import { submitMessageTemplate } from '@/lib/whatsapp/meta-api'
 import {
   validateTemplatePayload,
@@ -24,6 +25,7 @@ function buildTemplateRow(
   accountId: string,
   payload: TemplatePayload,
   extras: {
+    wabaId?: string | null
     status: 'DRAFT' | string
     metaTemplateId: string | null
     submissionError: string | null
@@ -34,6 +36,7 @@ function buildTemplateRow(
     // of migration 017. Without this an INSERT throws on the
     // not-null constraint.
     account_id: accountId,
+    waba_id: extras.wabaId ?? null,
     name: payload.name,
     category: payload.category,
     language: payload.language,
@@ -57,6 +60,7 @@ function buildTemplateRow(
 
 type ExistingTemplate = {
   id: string
+  waba_id?: string | null
   status: string | null
   meta_template_id: string | null
 }
@@ -69,14 +73,27 @@ async function findExistingTemplate(
   supabase: SupabaseClient,
   accountId: string,
   payload: TemplatePayload,
+  wabaId: string | null,
 ) {
-  return supabase
+  const { data, error } = await supabase
     .from('message_templates')
-    .select('id, status, meta_template_id')
+    .select('id, waba_id, status, meta_template_id')
     .eq('account_id', accountId)
     .eq('name', payload.name)
     .eq('language', payload.language)
-    .maybeSingle<ExistingTemplate>()
+
+  if (error) return { data: null, error }
+  const rows = Array.isArray(data)
+    ? (data as ExistingTemplate[])
+    : data
+      ? [data as ExistingTemplate]
+      : []
+
+  const match = wabaId
+    ? rows.find((r) => r.waba_id === wabaId) ?? rows.find((r) => !r.waba_id) ?? null
+    : rows.find((r) => !r.waba_id) ?? rows[0] ?? null
+
+  return { data: match, error: null }
 }
 
 async function saveTemplateRow(
@@ -130,12 +147,17 @@ export async function POST(request: Request) {
     const limit = checkRateLimit(`whatsapp-admin:${userId}`, RATE_LIMITS.whatsappAdmin)
     if (!limit.success) return rateLimitResponse(limit)
 
-    let payload: TemplatePayload
+    let rawBody: TemplatePayload & { whatsapp_config_id?: string | null }
     try {
-      payload = (await request.json()) as TemplatePayload
+      rawBody = (await request.json()) as TemplatePayload & { whatsapp_config_id?: string | null }
     } catch {
       return NextResponse.json({ error: t('templates.invalidJsonBody') }, { status: 400 })
     }
+    const requestedConfigId =
+      typeof rawBody.whatsapp_config_id === 'string' && rawBody.whatsapp_config_id.trim()
+        ? rawBody.whatsapp_config_id.trim()
+        : null
+    const payload: TemplatePayload = rawBody
 
     if (payload.category === 'Authentication') {
       return NextResponse.json(
@@ -156,10 +178,25 @@ export async function POST(request: Request) {
       )
     }
 
+    const { config, error: configError } = await resolveWhatsAppConfig(supabase, accountId, {
+      configId: requestedConfigId,
+      strict: Boolean(requestedConfigId),
+    })
+
+    if (requestedConfigId && !config) {
+      return NextResponse.json(
+        { error: t('whatsappConfig.configNotFound') },
+        { status: 404 },
+      )
+    }
+
+    const targetWabaId = config?.waba_id ?? null
+
     const { data: existing, error: existingErr } = await findExistingTemplate(
       supabase,
       accountId,
       payload,
+      targetWabaId,
     )
     if (existingErr) {
       return NextResponse.json({ error: t('templates.submitFailed') }, { status: 500 })
@@ -188,11 +225,6 @@ export async function POST(request: Request) {
       metaTemplateId = `dry-run-${crypto.randomUUID()}`
       metaStatus = 'PENDING'
     } else {
-      const { data: config, error: configError } = await supabase
-        .from('whatsapp_config')
-        .select('*')
-        .eq('account_id', accountId)
-        .single()
       if (configError || !config) {
         return NextResponse.json(
           {
@@ -246,6 +278,7 @@ export async function POST(request: Request) {
           existingDraftId,
           userId,
           buildTemplateRow(accountId, payload, {
+            wabaId: targetWabaId,
             status: 'DRAFT',
             metaTemplateId: null,
             submissionError: message,
@@ -268,6 +301,7 @@ export async function POST(request: Request) {
       existingDraftId,
       userId,
       buildTemplateRow(accountId, payload, {
+        wabaId: targetWabaId,
         status: normalizeStatus(metaStatus),
         metaTemplateId,
         submissionError: null,

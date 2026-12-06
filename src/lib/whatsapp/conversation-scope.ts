@@ -24,6 +24,7 @@ const t = getT('LibErrors')
 
 /**
  * Throw unless `conversationId` is a conversation of `accountId`.
+ * Returns the verified conversation id and its linked `whatsapp_config_id`.
  *
  * The message is deliberately the same for "no such conversation" and
  * "not yours" — the engines surface it into automation logs the
@@ -34,10 +35,10 @@ export async function assertConversationInAccount(
   db: SupabaseClient,
   conversationId: string,
   accountId: string,
-): Promise<void> {
+): Promise<{ id: string; whatsapp_config_id: string | null }> {
   const { data, error } = await db
     .from('conversations')
-    .select('id')
+    .select('id, whatsapp_config_id')
     .eq('id', conversationId)
     .eq('account_id', accountId)
     .maybeSingle()
@@ -46,5 +47,9 @@ export async function assertConversationInAccount(
   }
   if (!data) {
     throw new Error(t('send.conversationNotFound'))
+  }
+  return {
+    id: data.id as string,
+    whatsapp_config_id: (data.whatsapp_config_id as string | null | undefined) ?? null,
   }
 }

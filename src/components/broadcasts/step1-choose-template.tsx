@@ -1,9 +1,18 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
-import { MessageTemplate } from '@/types';
+import type { MessageTemplate, WhatsAppAccountSummary } from '@/types';
+import { formatWhatsAppAccountLabel } from '@/lib/whatsapp/config-lookup';
 import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Loader2, FileText, ArrowRight } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
@@ -16,11 +25,22 @@ const categoryColors: Record<string, string> = {
 interface Step1Props {
   selectedTemplate: MessageTemplate | null;
   onSelect: (template: MessageTemplate) => void;
+  whatsappAccounts?: WhatsAppAccountSummary[];
+  selectedConfigId?: string;
+  onSelectConfigId?: (configId: string) => void;
   onNext: () => void;
   onBack: () => void;
 }
 
-export function Step1ChooseTemplate({ selectedTemplate, onSelect, onNext, onBack }: Step1Props) {
+export function Step1ChooseTemplate({
+  selectedTemplate,
+  onSelect,
+  whatsappAccounts = [],
+  selectedConfigId,
+  onSelectConfigId,
+  onNext,
+  onBack,
+}: Step1Props) {
   const t = useTranslations('Broadcasts.wizard');
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
   const [loading, setLoading] = useState(true);
@@ -51,6 +71,19 @@ export function Step1ChooseTemplate({ selectedTemplate, onSelect, onNext, onBack
     fetchTemplates();
   }, []);
 
+  const selectedWabaId = useMemo(
+    () =>
+      whatsappAccounts.find((a) => a.id === selectedConfigId)?.waba_id ?? null,
+    [whatsappAccounts, selectedConfigId],
+  );
+
+  const visibleTemplates = useMemo(() => {
+    if (!selectedWabaId) return templates;
+    return templates.filter(
+      (tmpl) => tmpl.waba_id === selectedWabaId || !tmpl.waba_id,
+    );
+  }, [templates, selectedWabaId]);
+
   if (loading) {
     return (
       <div className="flex h-64 items-center justify-center">
@@ -76,7 +109,37 @@ export function Step1ChooseTemplate({ selectedTemplate, onSelect, onNext, onBack
         </p>
       </div>
 
-      {templates.length === 0 ? (
+      {whatsappAccounts.length > 1 && onSelectConfigId && (
+        <div className="space-y-1.5">
+          <Label className="text-sm font-medium text-foreground">
+            {t('chooseTemplate.sendFromAccount')}
+          </Label>
+          <Select
+            value={selectedConfigId ?? ''}
+            onValueChange={(val) => onSelectConfigId(val || '')}
+          >
+            <SelectTrigger className="w-full max-w-sm border-border bg-muted text-foreground">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="border-border bg-popover">
+              {whatsappAccounts.map((acc) => (
+                <SelectItem
+                  key={acc.id}
+                  value={acc.id}
+                  className="text-popover-foreground"
+                >
+                  {formatWhatsAppAccountLabel(acc)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="text-xs text-muted-foreground">
+            {t('chooseTemplate.sendFromAccountHint')}
+          </p>
+        </div>
+      )}
+
+      {visibleTemplates.length === 0 ? (
         <div className="flex h-48 flex-col items-center justify-center rounded-xl border border-border bg-card/50">
           <FileText className="mb-2 h-8 w-8 text-muted-foreground" />
           <p className="text-sm text-muted-foreground">{t('chooseTemplate.noTemplates')}</p>
@@ -84,7 +147,7 @@ export function Step1ChooseTemplate({ selectedTemplate, onSelect, onNext, onBack
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {templates.map((template) => {
+          {visibleTemplates.map((template) => {
             const isSelected = selectedTemplate?.id === template.id;
             const catColor = categoryColors[template.category] ?? categoryColors.Utility;
 

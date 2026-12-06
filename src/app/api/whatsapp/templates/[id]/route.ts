@@ -6,6 +6,7 @@ import {
   toErrorResponse,
 } from '@/lib/auth/account'
 import { decrypt } from '@/lib/whatsapp/encryption'
+import { resolveWhatsAppConfig } from '@/lib/whatsapp/config-lookup'
 import {
   deleteMessageTemplate,
   editMessageTemplate,
@@ -90,7 +91,7 @@ export async function PATCH(
     // meta_template_id and status — fetch explicitly.
     const { data: existing, error: lookupErr } = await supabase
       .from('message_templates')
-      .select('id, name, status, category, meta_template_id, language')
+      .select('id, name, status, category, meta_template_id, language, waba_id')
       .eq('id', id)
       .eq('account_id', accountId)
       .maybeSingle()
@@ -145,11 +146,9 @@ export async function PATCH(
     }
 
     if (!isDryRun()) {
-      const { data: config, error: configError } = await supabase
-        .from('whatsapp_config')
-        .select('*')
-        .eq('account_id', accountId)
-        .single()
+      const { config, error: configError } = await resolveWhatsAppConfig(supabase, accountId, {
+        wabaId: (existing as { waba_id?: string | null }).waba_id ?? null,
+      })
       if (configError || !config) {
         return NextResponse.json(
           { error: t('common.whatsappNotConfiguredDot') },
@@ -265,7 +264,7 @@ export async function DELETE(
 
     const { data: existing, error: lookupErr } = await supabase
       .from('message_templates')
-      .select('id, name, meta_template_id')
+      .select('id, name, meta_template_id, waba_id')
       .eq('id', id)
       .eq('account_id', accountId)
       .maybeSingle()
@@ -274,11 +273,9 @@ export async function DELETE(
     }
 
     if (existing.meta_template_id && !isDryRun()) {
-      const { data: config, error: configError } = await supabase
-        .from('whatsapp_config')
-        .select('*')
-        .eq('account_id', accountId)
-        .single()
+      const { config, error: configError } = await resolveWhatsAppConfig(supabase, accountId, {
+        wabaId: (existing as { waba_id?: string | null }).waba_id ?? null,
+      })
       if (configError || !config || !config.waba_id) {
         return NextResponse.json(
           { error: t('templates.notConfiguredDelete') },

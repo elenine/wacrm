@@ -22,6 +22,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe';
 import { parseInternationalPhone } from '@/lib/whatsapp/phone-utils';
+import { resolveWhatsAppConfig } from '@/lib/whatsapp/config-lookup';
 import { SendMessageError } from '@/lib/whatsapp/send-message';
 import { resolveAuditUserId, ContactError } from '@/lib/api/v1/contacts';
 
@@ -43,7 +44,8 @@ export async function resolveConversationByPhone(
   db: SupabaseClient,
   accountId: string,
   phone: string,
-  name?: string | null
+  name?: string | null,
+  whatsappConfigId?: string | null
 ): Promise<ResolvedConversation> {
   // Raw integrator input: the leading `+` is required so the country
   // code is explicit — "4155551212" would otherwise be delivered to
@@ -57,13 +59,17 @@ export async function resolveConversationByPhone(
     );
   }
 
-  // Fail fast (and create nothing) when the account has no WhatsApp
+  // Fail fast (and create nothing) when the account has no matching WhatsApp
   // connected — the same error the send would raise anyway.
-  const { data: config } = await db
-    .from('whatsapp_config')
-    .select('id')
-    .eq('account_id', accountId)
-    .maybeSingle();
+  const { config } = await resolveWhatsAppConfig<{ id?: string; phone_number_id: string }>(
+    db,
+    accountId,
+    {
+      configId: whatsappConfigId,
+      strict: Boolean(whatsappConfigId),
+      select: 'id, phone_number_id, is_default, created_at',
+    }
+  );
   if (!config) {
     throw new SendMessageError(
       'whatsapp_not_configured',
@@ -144,7 +150,8 @@ export async function resolveConversationByPhone(
     db,
     accountId,
     contactId,
-    ownerUserId
+    ownerUserId,
+    config.id ?? null
   );
 
   return {
@@ -165,13 +172,18 @@ async function findOrCreateConversationRow(
   db: SupabaseClient,
   accountId: string,
   contactId: string,
-  ownerUserId: string
+  ownerUserId: string,
+  whatsappConfigId: string | null
 ): Promise<{ id: string; created: boolean }> {
-  const { data: existing, error: findErr } = await db
+  let findQuery = db
     .from('conversations')
     .select('id')
     .eq('account_id', accountId)
-    .eq('contact_id', contactId)
+    .eq('contact_id', contactId);
+  if (whatsappConfigId) {
+    findQuery = findQuery.eq('whatsapp_config_id', whatsappConfigId);
+  }
+  const { data: existing, error: findErr } = await findQuery
     .order('created_at', { ascending: true })
     .limit(1);
 
@@ -190,17 +202,22 @@ async function findOrCreateConversationRow(
       account_id: accountId,
       user_id: ownerUserId,
       contact_id: contactId,
+      ...(whatsappConfigId ? { whatsapp_config_id: whatsappConfigId } : {}),
     })
     .select('id')
     .single();
 
   if (convErr || !newConv) {
     if (isUniqueViolation(convErr)) {
-      const { data: raced } = await db
+      let racedQuery = db
         .from('conversations')
         .select('id')
         .eq('account_id', accountId)
-        .eq('contact_id', contactId)
+        .eq('contact_id', contactId);
+      if (whatsappConfigId) {
+        racedQuery = racedQuery.eq('whatsapp_config_id', whatsappConfigId);
+      }
+      const { data: raced } = await racedQuery
         .order('created_at', { ascending: true })
         .limit(1);
       if (raced && raced.length > 0) {

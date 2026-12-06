@@ -41,12 +41,23 @@ export function WhatsAppHealthChip() {
         ? t('perDay', { count: format.number(health.limit.perDay, { notation: 'compact' }) })
         : null
 
+  const extraCount =
+    health.connectedCount && health.connectedCount > 1
+      ? `(+${health.connectedCount - 1})`
+      : null
+
   const label =
     health.state === 'disconnected'
       ? t('disconnected')
       : health.state === 'unavailable'
         ? t('unavailable')
-        : [health.displayPhoneNumber, t(`quality.${health.quality}`), limit].filter(Boolean).join(' · ')
+        : [
+            [health.displayPhoneNumber, extraCount].filter(Boolean).join(' '),
+            t(`quality.${health.quality}`),
+            limit,
+          ]
+            .filter(Boolean)
+            .join(' · ')
 
   const dot =
     health.state === 'connected' ? DOT_CLASS[health.quality] : health.state === 'disconnected' ? DOT_CLASS.RED : DOT_CLASS.UNKNOWN

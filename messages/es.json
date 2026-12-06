@@ -348,7 +348,10 @@
       "clearAll": "Limpiar todo",
       "noConversations": "No se encontraron conversaciones",
       "noMessagesYet": "Aún no hay mensajes",
-      "unknown": "Desconocido"
+      "unknown": "Desconocido",
+      "allChannels": "Todos los canales",
+      "channel": "Canal",
+      "newChat": "Nuevo chat"
     },
     "messageThread": {
       "backToConversations": "Volver a las conversaciones",
@@ -386,7 +389,8 @@
       "assigneeNoLongerMember": "Ese compañero ya no es miembro de esta cuenta",
       "networkError": "error de red",
       "documentFallback": "Documento",
-      "you": "Tú"
+      "you": "Tú",
+      "viaChannel": "vía {channel}"
     },
     "sessionTimer": {
       "expired": "Expirada",
@@ -509,7 +513,8 @@
       "send": "Enviar plantilla",
       "headerVarLabel": "Encabezado {var}",
       "bodyVarLabel": "Cuerpo {var}",
-      "urlButtonVarLabel": "Botón de URL \"{text}\": valor para {var}"
+      "urlButtonVarLabel": "Botón de URL \"{text}\": valor para {var}",
+      "sendFromAccount": "Enviar desde la cuenta de WhatsApp"
     },
     "sidebar": {
       "contactInfo": "Información del contacto",
@@ -523,7 +528,11 @@
       "removeTag": "Quitar {tag}",
       "tagUpdateFailed": "No se pudieron actualizar las etiquetas del contacto.",
       "noDeals": "Sin negocios",
-      "addNotePlaceholder": "Agregar una nota..."
+      "addNotePlaceholder": "Agregar una nota...",
+      "language": "Idioma",
+      "languageNotSet": "Aún no elegido",
+      "languageUpdated": "Idioma establecido: {language}",
+      "languageUpdateFailed": "No se pudo actualizar el idioma del contacto."
     },
     "aiBanner": {
       "pausedTitle": "El asistente de IA está en pausa aquí",
@@ -534,6 +543,24 @@
       "resumed": "IA reanudada.",
       "updateError": "No se pudo actualizar el asistente de IA.",
       "networkError": "No se pudo conectar con el servidor."
+    },
+    "newChat": {
+      "title": "Nuevo chat de WhatsApp",
+      "description": "Elige un contacto y una cuenta de WhatsApp para abrir o iniciar una conversación.",
+      "contact": "Contacto",
+      "searchContact": "Buscar contactos por nombre o teléfono...",
+      "noContacts": "No se encontraron contactos disponibles.",
+      "whatsappAccount": "Enviar desde la cuenta de WhatsApp",
+      "existingThreadHint": "Ya existe una conversación en este número de WhatsApp.",
+      "openConversation": "Abrir conversación",
+      "chooseTemplate": "Elegir una plantilla aprobada",
+      "noTemplatesForAccount": "No hay plantillas aprobadas para esta cuenta de WhatsApp.",
+      "sendAndOpen": "Enviar y abrir chat",
+      "sending": "Enviando...",
+      "sentSuccess": "Plantilla enviada y conversación abierta.",
+      "sendFailed": "Error al enviar la plantilla: {reason}",
+      "unknownError": "Error desconocido",
+      "cancel": "Cancelar"
     }
   },
   "Contacts": {
@@ -988,7 +1015,9 @@
         "subtitle": "Selecciona una plantilla de mensaje aprobada para tu difusión.",
         "noTemplates": "No hay plantillas disponibles.",
         "createFirst": "Primero crea una plantilla en Configuración.",
-        "errorLoad": "Error al cargar las plantillas"
+        "errorLoad": "Error al cargar las plantillas",
+        "sendFromAccount": "Enviar desde la cuenta de WhatsApp",
+        "sendFromAccountHint": "Solo se muestran las plantillas aprobadas para la cuenta de WhatsApp Business seleccionada."
       },
       "selectAudience": {
         "title": "Seleccionar audiencia",
@@ -1089,7 +1118,8 @@
         "estimatedReach": "Alcance estimado",
         "language": "Idioma",
         "confirmTitle": "Confirmar difusión",
-        "confirmDesc": "Estás a punto de enviar esta difusión a <b>{count, number}</b> {count, plural, =1 {contacto} other {contactos}} con la plantilla <b>{template}</b>. Esta acción no se puede deshacer."
+        "confirmDesc": "Estás a punto de enviar esta difusión a <b>{count, number}</b> {count, plural, =1 {contacto} other {contactos}} con la plantilla <b>{template}</b>. Esta acción no se puede deshacer.",
+        "whatsappAccount": "Cuenta de WhatsApp"
       }
     },
     "sending": {
@@ -1625,7 +1655,8 @@
       "fieldsCount": "{count} {count, plural, =1 {campo personalizado} other {campos personalizados}}",
       "appearance": "modo {mode} · acento {theme}",
       "yourAccount": "Tu cuenta",
-      "loading": "Cargando…"
+      "loading": "Cargando…",
+      "connectedCount": "{count} conectadas"
     },
     "members": {
       "title": "Miembros del equipo",
@@ -1845,7 +1876,11 @@
         "Marketing": "Marketing",
         "Utility": "Utilidad",
         "Authentication": "Autenticación"
-      }
+      },
+      "allAccounts": "Todas las cuentas de WhatsApp",
+      "whatsappAccount": "Cuenta de WhatsApp",
+      "whatsappAccountPlaceholder": "Selecciona cuenta de WhatsApp",
+      "syncAllTitle": "Sincronizar plantillas de todas las cuentas de WhatsApp Business conectadas"
     },
     "roles": {
       "admin": "Administrador",
@@ -1902,6 +1937,11 @@
       "mirrorInboundDesc": "Guarda una copia de cada foto, video, nota de voz y documento que envían los clientes. Usa tu almacenamiento de Supabase; los archivos de más de 16 MB se omiten.",
       "mirrorInboundOffWarning": "Los nuevos adjuntos dejarán de copiarse y quedarán inaccesibles unos 30 días después de su llegada.",
       "mirrorInboundSaveFailed": "No se pudo actualizar la configuración de adjuntos.",
+      "languageTitle": "Idioma del cliente",
+      "languageDesc": "Permite que los clientes elijan inglés, cingalés o tamil. El asistente de IA responde en el idioma elegido.",
+      "languagePicker": "Preguntar el idioma a los nuevos clientes",
+      "languagePickerDesc": "Responde al primer mensaje del cliente con los botones English / සිංහල / தமிழ். Su pregunta se responde después de elegir. Pueden escribir \"language\" en cualquier momento para cambiarlo.",
+      "languagePickerSaveFailed": "No se pudo actualizar la configuración del selector de idioma.",
       "loadFailed": "Error al cargar la configuración de WhatsApp",
       "phoneNumberIdRequired": "El Phone Number ID es obligatorio",
       "accessTokenRequired": "El token de acceso es obligatorio para la configuración inicial",
@@ -1960,7 +2000,24 @@
       "phoneNumberIdNotNumeric": "El Phone Number ID debe contener solo dígitos. Copia el id numérico desde Meta → WhatsApp → Configuración de la API, no el número de teléfono en sí.",
       "wabaIdNotNumeric": "El ID de la cuenta de WhatsApp Business debe contener solo dígitos. Cópialo desde Meta → WhatsApp → Configuración de la API.",
       "wabaSubscribed": "La cuenta de WhatsApp Business está suscrita a esta app: los webhooks entrantes pueden entregarse.",
-      "wabaNotSubscribed": "La cuenta de WhatsApp Business no está suscrita a esta app, así que Meta no entregará webhooks entrantes. Vuelve a ingresar el token de acceso y guarda de nuevo para suscribirla."
+      "wabaNotSubscribed": "La cuenta de WhatsApp Business no está suscrita a esta app, así que Meta no entregará webhooks entrantes. Vuelve a ingresar el token de acceso y guarda de nuevo para suscribirla.",
+      "accountsTitle": "Cuentas de WhatsApp conectadas",
+      "addAccount": "Agregar cuenta de WhatsApp",
+      "addingNewAccount": "Agregando una nueva cuenta de WhatsApp a este espacio de trabajo.",
+      "defaultBadge": "Predeterminada",
+      "setAsDefault": "Establecer como predeterminada",
+      "settingDefault": "Guardando...",
+      "setDefaultSuccess": "Cuenta de WhatsApp predeterminada actualizada.",
+      "setDefaultFailed": "No se pudo establecer la cuenta de WhatsApp predeterminada.",
+      "accountLabel": "Etiqueta de la cuenta",
+      "accountLabelPlaceholder": "p. ej., Ventas, Soporte, Tienda ES",
+      "saveLabel": "Guardar etiqueta",
+      "labelSaved": "Etiqueta de cuenta guardada.",
+      "labelSaveFailed": "No se pudo guardar la etiqueta de la cuenta.",
+      "removeAccount": "Eliminar cuenta",
+      "removeAccountConfirm": "¿Eliminar esta cuenta de WhatsApp del espacio de trabajo? Las conversaciones existentes permanecerán en la bandeja de entrada.",
+      "removeAccountDone": "Cuenta de WhatsApp eliminada.",
+      "cancelNew": "Cancelar"
     },
     "sections": {
       "overview": "Resumen",
@@ -2936,7 +2993,10 @@
       "phoneCheckFailed": "Falló la verificación de los datos del número: {message}",
       "wabaNoApps": "La WABA no tiene apps suscritas. Vuelve a guardar la configuración para suscribirla.",
       "wabaCheckFailed": "Falló la verificación de la suscripción de la WABA: {message}",
-      "noWabaId": "No hay ningún WABA ID registrado; los webhooks no se pueden conectar sin él. Agrégalo en el formulario y vuelve a guardar."
+      "noWabaId": "No hay ningún WABA ID registrado; los webhooks no se pueden conectar sin él. Agrégalo en el formulario y vuelve a guardar.",
+      "numberAlreadyAdded": "Este ID de número de teléfono ya está conectado en este espacio de trabajo.",
+      "idRequiredToDelete": "Especifica qué ID de cuenta de WhatsApp eliminar cuando hay varias cuentas conectadas.",
+      "configNotFound": "No se encontró la configuración de la cuenta de WhatsApp."
     },
     "media": {
       "idRequired": "El ID del archivo multimedia es obligatorio",

@@ -21,7 +21,7 @@ type SelectResult = {
 function makeSupabaseStub(
   selectResult: SelectResult = { data: [{ id: 'row-1' }], error: null },
   opts: {
-    configRows?: { account_id: string; user_id: string }[];
+    configRows?: { account_id: string; user_id: string; is_default?: boolean }[];
     insertError?: { message: string; code?: string } | null;
     retrySelectResult?: SelectResult;
   } = {},
@@ -314,11 +314,12 @@ describe('handleTemplateWebhookChange — unknown template stub (#534)', () => {
       'whatsapp_config', // resolve the tenant
       'message_templates', // the stub INSERT
     ]);
-    expect(calls[1].select).toBe('account_id, user_id');
+    expect(calls[1].select).toBe('account_id, user_id, is_default, created_at');
     expect(calls[1].filter).toEqual({ column: 'waba_id', value: 'WABA-1' });
     expect(calls[2].insert).toEqual({
       account_id: 'acc-1',
       user_id: 'admin-1',
+      waba_id: 'WABA-1',
       meta_template_id: '555',
       name: 'created_in_meta',
       language: 'de',
@@ -405,6 +406,38 @@ describe('handleTemplateWebhookChange — unknown template stub (#534)', () => {
     expect(String(warn.mock.calls[0][0])).toContain('2 whatsapp_config rows');
   });
 
+  it('creates a stub when several phone numbers in the SAME account share the WABA id', async () => {
+    const warn = vi.spyOn(console, 'warn');
+    const { stub, calls } = makeSupabaseStub(
+      { data: [], error: null },
+      {
+        configRows: [
+          { account_id: 'acc-1', user_id: 'admin-1', is_default: false },
+          { account_id: 'acc-1', user_id: 'admin-1', is_default: true },
+        ],
+      },
+    );
+    await handleTemplateWebhookChange(
+      {
+        field: 'message_template_status_update',
+        value: {
+          event: 'APPROVED',
+          message_template_id: '558b',
+          message_template_name: 'shared_same_account',
+        },
+        wabaId: 'WABA-1',
+      },
+      stub,
+    );
+    expect(calls.some((c) => c.insert)).toBe(true);
+    expect(calls[2].insert).toMatchObject({
+      account_id: 'acc-1',
+      waba_id: 'WABA-1',
+      name: 'shared_same_account',
+    });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('inserts a stub with quality_score (and no status) for a 0-row quality update', async () => {
     const warn = vi.spyOn(console, 'warn');
     const { stub, calls } = makeSupabaseStub(
@@ -429,6 +462,7 @@ describe('handleTemplateWebhookChange — unknown template stub (#534)', () => {
     expect(calls[2].insert).toEqual({
       account_id: 'acc-1',
       user_id: 'admin-1',
+      waba_id: 'WABA-1',
       meta_template_id: '559',
       name: 'created_in_meta',
       language: 'en_US',

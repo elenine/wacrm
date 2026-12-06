@@ -16,7 +16,9 @@ import type {
   MessageTemplate,
   Profile,
   InteractiveMessagePayload,
+  WhatsAppAccountSummary,
 } from "@/types";
+import { formatWhatsAppAccountLabel } from "@/lib/whatsapp/config-lookup";
 import {
   MessageSquare,
   ChevronDown,
@@ -127,6 +129,7 @@ interface MessageThreadProps {
    */
   contactPanelOpen?: boolean;
   onToggleContactPanel?: () => void;
+  whatsappAccounts?: WhatsAppAccountSummary[];
 }
 
 function formatDateSeparator(dateStr: string, t: ReturnType<typeof useTranslations>, locale: string): string {
@@ -186,6 +189,7 @@ export function MessageThread({
   onRefresh,
   contactPanelOpen,
   onToggleContactPanel,
+  whatsappAccounts = [],
 }: MessageThreadProps) {
   const t = useTranslations("Inbox.messageThread");
   const locale = useLocale();
@@ -971,6 +975,17 @@ export function MessageThread({
     [conversation, onAssignChange, t],
   );
 
+  const activeChannel = useMemo(() => {
+    if (!conversation || whatsappAccounts.length === 0) return null;
+    if (conversation.whatsapp_config_id) {
+      return (
+        whatsappAccounts.find((a) => a.id === conversation.whatsapp_config_id) ??
+        whatsappAccounts[0]
+      );
+    }
+    return whatsappAccounts[0];
+  }, [whatsappAccounts, conversation]);
+
   // Empty state — same WhatsApp-style doodle background as the active
   // thread below, so swapping between empty/selected doesn't change the
   // pattern under the user's eye.
@@ -1036,6 +1051,16 @@ export function MessageThread({
               {contactHandle(contact)}
             </p>
           </div>
+          {whatsappAccounts.length > 1 && activeChannel && (
+            <Badge
+              variant="outline"
+              className="hidden border-border text-[10px] text-muted-foreground sm:inline-flex"
+            >
+              {t("viaChannel", {
+                channel: formatWhatsAppAccountLabel(activeChannel),
+              })}
+            </Badge>
+          )}
           {/* Session timer badge — hidden on the narrowest phones so
               the name + back arrow keep their room. */}
           <Badge
@@ -1312,6 +1337,7 @@ export function MessageThread({
         open={templateModalOpen}
         onOpenChange={setTemplateModalOpen}
         onSelect={handleSendTemplate}
+        wabaId={activeChannel?.waba_id ?? null}
       />
 
       {/* Full-size viewer for the thread's images/videos. Renders nothing

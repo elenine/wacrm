@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireRole, toErrorResponse } from '@/lib/auth/account';
 import { sendReactionMessage } from '@/lib/whatsapp/meta-api';
 import { decrypt } from '@/lib/whatsapp/encryption';
+import { resolveWhatsAppConfig } from '@/lib/whatsapp/config-lookup';
 import { resolveContactSendTarget } from '@/lib/whatsapp/wa-identity';
 import {
   checkRateLimit,
@@ -73,7 +74,7 @@ export async function POST(request: Request) {
 
     const { data: conversation, error: convError } = await supabase
       .from('conversations')
-      .select('id, account_id, contact:contacts(phone, wa_user_id)')
+      .select('id, account_id, whatsapp_config_id, contact:contacts(phone, wa_user_id)')
       .eq('id', targetMessage.conversation_id)
       .eq('account_id', accountId)
       .maybeSingle();
@@ -98,12 +99,15 @@ export async function POST(request: Request) {
       );
     }
 
-    // WhatsApp config + access token. Account-scoped post-multi-user.
-    const { data: config, error: configError } = await supabase
-      .from('whatsapp_config')
-      .select('phone_number_id, access_token')
-      .eq('account_id', accountId)
-      .single();
+    // WhatsApp config + access token, scoped to the conversation's channel.
+    const { config, error: configError } = await resolveWhatsAppConfig<{
+      phone_number_id: string;
+      access_token: string;
+    }>(supabase, accountId, {
+      configId: (conversation as { whatsapp_config_id?: string | null })
+        .whatsapp_config_id,
+      select: 'id, phone_number_id, access_token, is_default, created_at',
+    });
 
     if (configError || !config) {
       return NextResponse.json(

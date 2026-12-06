@@ -12,7 +12,8 @@ import { SendMessageError } from './send-message';
 type ContactRow = { id: string; phone: string; name?: string | null };
 
 interface Script {
-  config?: { user_id: string } | null; // whatsapp_config.maybeSingle
+  config?: { id?: string; user_id: string; phone_number_id?: string; is_default?: boolean } | null;
+  configs?: { id?: string; user_id: string; phone_number_id?: string; is_default?: boolean }[];
   contactCandidates?: ContactRow[];
   /** Per-call results — overrides contactCandidates. Lets a
    *  test simulate "miss, then hit" for the unique-race path. */
@@ -97,9 +98,13 @@ function makeDb(script: Script): SupabaseClient {
       }
       return Promise.resolve({ data: null, error: null });
     },
-    // Thenable: `await db.from().update().eq()` lands here.
-    then: (resolve: (v: { data: null; error: null }) => void) =>
-      resolve({ data: null, error: null }),
+    then: (resolve: (v: { data: unknown; error: null }) => void) => {
+      if (table === 'whatsapp_config') {
+        const list = script.configs ?? (script.config ? [script.config] : []);
+        return resolve({ data: list, error: null });
+      }
+      return resolve({ data: null, error: null });
+    },
   };
 
   return {
@@ -264,5 +269,15 @@ describe('resolveConversationByPhone', () => {
       contactCreated: false,
       conversationCreated: false,
     });
+  });
+
+  it('rejects an unknown whatsappConfigId in strict mode', async () => {
+    const db = makeDb({
+      configs: [{ id: 'cfg-1', user_id: 'owner-1', phone_number_id: 'pn-1', is_default: true }],
+      contactCandidates: [{ id: 'c1', phone: '14155550123' }],
+    });
+    await expect(
+      resolveConversationByPhone(db, 'acct', '+14155550123', null, 'cfg-missing')
+    ).rejects.toMatchObject({ code: 'whatsapp_not_configured', status: 400 });
   });
 });

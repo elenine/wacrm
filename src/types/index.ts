@@ -1,5 +1,8 @@
 import type { AccountRole } from "@/lib/auth/roles";
 import type { InteractiveMessagePayload } from "@/lib/whatsapp/interactive";
+import type { PreferredLanguage } from "@/lib/language/preferred-language";
+
+export type { PreferredLanguage } from "@/lib/language/preferred-language";
 
 export type {
   InteractiveMessagePayload,
@@ -119,6 +122,11 @@ export interface Contact {
   email?: string;
   company?: string;
   avatar_url?: string;
+  /** Chosen conversation language (migration 061): 'en' | 'si' | 'ta',
+   *  null until picked via the WhatsApp language picker or the inbox. */
+  preferred_language?: PreferredLanguage | null;
+  /** When the WhatsApp language picker was sent (migration 061). */
+  language_prompted_at?: string | null;
   created_at: string;
   updated_at: string;
   /** Hydrated by queries that embed `contact_tags(tags(*))` (e.g. the
@@ -172,6 +180,8 @@ export interface Conversation {
   id: string;
   user_id: string;
   contact_id: string;
+  /** Which workspace WhatsApp number (`whatsapp_config.id`) owns this thread. Migration 062. */
+  whatsapp_config_id?: string | null;
   status: ConversationStatus;
   assigned_agent_id?: string;
   last_message_text?: string;
@@ -297,12 +307,19 @@ export interface MessageReaction {
 export interface WhatsAppConfig {
   id: string;
   user_id: string;
+  account_id?: string;
+  label?: string | null;
+  display_phone_number?: string | null;
+  verified_name?: string | null;
+  is_default?: boolean;
   phone_number_id: string;
   waba_id?: string;
   access_token: string;
   verify_token?: string;
   status: 'connected' | 'disconnected';
   connected_at?: string;
+  created_at?: string;
+  updated_at?: string;
   /**
    * Set when POST /{phone_number_id}/register last succeeded. NULL
    * means the number was saved but never actually subscribed for
@@ -320,7 +337,24 @@ export interface WhatsAppConfig {
    * inbound attachments expire. Migration 039.
    */
   mirror_inbound_media?: boolean;
+  /**
+   * When true, a contact's first inbound message is answered with an
+   * English / Sinhala / Tamil language picker. Migration 061.
+   */
+  language_picker_enabled?: boolean;
 }
+
+export type WhatsAppAccountSummary = Pick<
+  WhatsAppConfig,
+  | 'id'
+  | 'label'
+  | 'display_phone_number'
+  | 'verified_name'
+  | 'phone_number_id'
+  | 'waba_id'
+  | 'status'
+  | 'is_default'
+>;
 
 // Raw Meta status enum. We persist this verbatim from Meta (sync + webhook)
 // rather than collapsing to a local TitleCase set — distinctions like
@@ -350,6 +384,8 @@ export interface TemplateSampleValues {
 export interface MessageTemplate {
   id: string;
   user_id: string;
+  /** Owning WABA id for multi-WABA accounts. Migration 062. */
+  waba_id?: string | null;
   name: string;
   category: 'Marketing' | 'Utility' | 'Authentication';
   language?: string;
@@ -419,6 +455,8 @@ export type RecipientStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'repli
 export interface Broadcast {
   id: string;
   user_id: string;
+  /** WhatsApp number used to deliver this broadcast. Migration 062. */
+  whatsapp_config_id?: string | null;
   name: string;
   template_name: string;
   template_language: string;

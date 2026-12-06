@@ -4,7 +4,17 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { fetchAllPages } from '@/lib/supabase/paged-query';
-import { Broadcast, BroadcastRecipient, RecipientStatus } from '@/types';
+import type {
+  Broadcast,
+  BroadcastRecipient,
+  RecipientStatus,
+  WhatsAppAccountSummary,
+} from '@/types';
+import {
+  WHATSAPP_ACCOUNT_SUMMARY_SELECT,
+  formatWhatsAppAccountLabel,
+} from '@/lib/whatsapp/config-lookup';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Table,
@@ -155,6 +165,8 @@ export default function BroadcastDetailPage() {
   const broadcastId = params.id as string;
 
   const [broadcast, setBroadcast] = useState<Broadcast | null>(null);
+  const [channelAccount, setChannelAccount] =
+    useState<WhatsAppAccountSummary | null>(null);
   const [recipients, setRecipients] = useState<BroadcastRecipient[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -177,6 +189,23 @@ export default function BroadcastDetailPage() {
         .select('*')
         .eq('id', broadcastId)
         .single();
+
+      if (bc && (bc as Broadcast).whatsapp_config_id) {
+        const { data: configs } = await supabase
+          .from('whatsapp_config')
+          .select(WHATSAPP_ACCOUNT_SUMMARY_SELECT);
+        if (Array.isArray(configs) && configs.length > 1) {
+          const match =
+            (configs as WhatsAppAccountSummary[]).find(
+              (c) => c.id === (bc as Broadcast).whatsapp_config_id,
+            ) ?? null;
+          setChannelAccount(match);
+        } else {
+          setChannelAccount(null);
+        }
+      } else {
+        setChannelAccount(null);
+      }
 
       if (bcError) throw bcError;
       setBroadcast(bc);
@@ -361,6 +390,11 @@ export default function BroadcastDetailPage() {
               >
                 {tStatus(status.label)}
               </span>
+              {channelAccount && (
+                <Badge variant="outline" className="text-xs">
+                  {formatWhatsAppAccountLabel(channelAccount)}
+                </Badge>
+              )}
             </div>
             <div className="mt-1 flex items-center gap-3 text-sm text-muted-foreground">
               <span>{t('template', { name: broadcast.template_name })}</span>

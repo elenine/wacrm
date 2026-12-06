@@ -3,6 +3,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const h = vi.hoisted(() => ({
   user: { id: 'user-1' } as { id: string } | null,
   accountId: 'acc-1' as string | null,
+  configs: [{ id: 'cfg-1', phone_number_id: 'pn-1', access_token: 'enc-token', is_default: true }] as Record<string, unknown>[],
+  messageChannelRows: [] as Record<string, unknown>[],
+  seenAccessTokens: [] as string[],
   downloadContentType: 'image/jpeg',
   metaMimeType: 'image/jpeg',
   rateLimitOk: true,
@@ -24,16 +27,27 @@ vi.mock('@/lib/supabase/server', () => ({
       getUser: async () => ({ data: { user: h.user }, error: null }),
     },
     from(table: string) {
-      const chain = {
+      const chain: Record<string, unknown> = {
         select: () => chain,
         eq: () => chain,
+        limit: () => chain,
         maybeSingle: async () => ({
           data: table === 'profiles' && h.accountId ? { account_id: h.accountId } : null,
         }),
         single: async () => ({
-          data: table === 'whatsapp_config' ? { access_token: 'enc-token' } : null,
+          data: table === 'whatsapp_config' ? h.configs[0] ?? null : null,
           error: null,
         }),
+        then: (resolve: (v: unknown) => unknown) =>
+          resolve({
+            data:
+              table === 'whatsapp_config'
+                ? h.configs
+                : table === 'messages'
+                  ? h.messageChannelRows
+                  : [],
+            error: null,
+          }),
       }
       return chain
     },
@@ -51,11 +65,14 @@ vi.mock('@/lib/rate-limit', () => ({
 }))
 
 vi.mock('@/lib/whatsapp/meta-api', () => ({
-  getMediaUrl: async () => ({
-    url: 'https://lookaside.example/media',
-    mimeType: h.metaMimeType,
-    fileSize: 3,
-  }),
+  getMediaUrl: async ({ accessToken }: { accessToken: string }) => {
+    h.seenAccessTokens.push(accessToken)
+    return {
+      url: 'https://lookaside.example/media',
+      mimeType: h.metaMimeType,
+      fileSize: 3,
+    }
+  },
   downloadMedia: async () => ({
     buffer: Buffer.from('abc'),
     contentType: h.downloadContentType,
@@ -73,6 +90,9 @@ function call(mediaId = '1234567890') {
 beforeEach(() => {
   h.user = { id: 'user-1' }
   h.accountId = 'acc-1'
+  h.configs = [{ id: 'cfg-1', phone_number_id: 'pn-1', access_token: 'enc-token', is_default: true }]
+  h.messageChannelRows = []
+  h.seenAccessTokens = []
   h.downloadContentType = 'image/jpeg'
   h.metaMimeType = 'image/jpeg'
   h.rateLimitOk = true
@@ -129,5 +149,17 @@ describe('GET /api/whatsapp/media/[mediaId]', () => {
     h.accountId = null
     const res = await call()
     expect(res.status).toBe(403)
+  })
+
+  it('prefers ?config_id= or the message conversation channel token when multiple configs exist', async () => {
+    h.configs = [
+      { id: 'cfg-1', phone_number_id: 'pn-1', access_token: 'token-1', is_default: true },
+      { id: 'cfg-2', phone_number_id: 'pn-2', access_token: 'token-2', is_default: false },
+    ]
+    h.messageChannelRows = [{ conversation: { account_id: 'acc-1', whatsapp_config_id: 'cfg-2' } }]
+
+    const res = await call()
+    expect(res.status).toBe(200)
+    expect(h.seenAccessTokens[0]).toBe('plain-token-2')
   })
 })

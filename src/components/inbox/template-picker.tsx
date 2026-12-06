@@ -2,10 +2,18 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import type { MessageTemplate } from "@/types";
+import type { MessageTemplate, WhatsAppAccountSummary } from "@/types";
+import { formatWhatsAppAccountLabel } from "@/lib/whatsapp/config-lookup";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -37,6 +45,10 @@ interface TemplatePickerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSelect: (template: MessageTemplate, values: TemplateSendValues) => void;
+  wabaId?: string | null;
+  whatsappAccounts?: WhatsAppAccountSummary[];
+  selectedConfigId?: string;
+  onSelectConfigId?: (configId: string) => void;
 }
 
 function renderBodyPreview(body: string, params: string[]): string {
@@ -84,6 +96,10 @@ export function TemplatePicker({
   open,
   onOpenChange,
   onSelect,
+  wabaId,
+  whatsappAccounts,
+  selectedConfigId,
+  onSelectConfigId,
 }: TemplatePickerProps) {
   const t = useTranslations("Inbox.templatePicker");
 
@@ -180,6 +196,24 @@ export function TemplatePicker({
     handleOpenChange(false);
   }
 
+  const effectiveWabaId = useMemo(() => {
+    if (whatsappAccounts && whatsappAccounts.length > 0 && selectedConfigId) {
+      return (
+        whatsappAccounts.find((a) => a.id === selectedConfigId)?.waba_id ??
+        wabaId ??
+        null
+      );
+    }
+    return wabaId ?? null;
+  }, [whatsappAccounts, selectedConfigId, wabaId]);
+
+  const visibleTemplates = useMemo(() => {
+    if (!effectiveWabaId) return templates;
+    return templates.filter(
+      (tmpl) => tmpl.waba_id === effectiveWabaId || !tmpl.waba_id,
+    );
+  }, [templates, effectiveWabaId]);
+
   const slots = useMemo(
     () => (selected ? collectVariableSlots(selected) : null),
     [selected],
@@ -209,12 +243,41 @@ export function TemplatePicker({
         </DialogHeader>
 
         {!selected ? (
+          <div className="space-y-3">
+            {whatsappAccounts &&
+              whatsappAccounts.length > 1 &&
+              onSelectConfigId && (
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-muted-foreground">
+                    {t("sendFromAccount")}
+                  </Label>
+                  <Select
+                    value={selectedConfigId ?? ""}
+                    onValueChange={(val) => onSelectConfigId(val || "")}
+                  >
+                    <SelectTrigger className="w-full border-border bg-muted text-foreground">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="border-border bg-popover">
+                      {whatsappAccounts.map((acc) => (
+                        <SelectItem
+                          key={acc.id}
+                          value={acc.id}
+                          className="text-popover-foreground"
+                        >
+                          {formatWhatsAppAccountLabel(acc)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
           <div className="max-h-[60vh] space-y-2 overflow-y-auto">
             {loading ? (
               <div className="flex items-center justify-center py-8">
                 <Loader2 className="h-5 w-5 animate-spin text-primary" />
               </div>
-            ) : templates.length === 0 ? (
+            ) : visibleTemplates.length === 0 ? (
               <div className="rounded-md border border-border bg-background/50 p-6 text-center">
                 <p className="text-sm text-popover-foreground">{t("noApprovedTemplates")}</p>
                 <p className="mt-1 text-xs text-muted-foreground">
@@ -222,7 +285,7 @@ export function TemplatePicker({
                 </p>
               </div>
             ) : (
-              templates.map((t) => (
+              visibleTemplates.map((t) => (
                 <button
                   key={t.id}
                   type="button"
@@ -253,6 +316,7 @@ export function TemplatePicker({
                 </button>
               ))
             )}
+          </div>
           </div>
         ) : (
           <div className="space-y-3">

@@ -3,7 +3,13 @@
 import { useEffect, useState, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
-import { Broadcast } from '@/types';
+import type { Broadcast, WhatsAppAccountSummary } from '@/types';
+import {
+  WHATSAPP_ACCOUNT_SUMMARY_SELECT,
+  formatWhatsAppAccountLabel,
+  sortWhatsAppConfigs,
+} from '@/lib/whatsapp/config-lookup';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Table,
@@ -64,6 +70,9 @@ export default function BroadcastsPage() {
   const tGate = useTranslations('GatedButton');
   const canCreate = useCan('send-messages');
   const [broadcasts, setBroadcasts] = useState<Broadcast[]>([]);
+  const [whatsappAccounts, setWhatsappAccounts] = useState<
+    WhatsAppAccountSummary[]
+  >([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -73,13 +82,22 @@ export default function BroadcastsPage() {
   async function fetchBroadcasts() {
     try {
       const supabase = createClient();
-      const { data, error: fetchError } = await supabase
-        .from('broadcasts')
-        .select('*')
-        .order('created_at', { ascending: false });
+      const [{ data, error: fetchError }, { data: configsData }] =
+        await Promise.all([
+          supabase
+            .from('broadcasts')
+            .select('*')
+            .order('created_at', { ascending: false }),
+          supabase.from('whatsapp_config').select(WHATSAPP_ACCOUNT_SUMMARY_SELECT),
+        ]);
 
       if (fetchError) throw fetchError;
       setBroadcasts(data ?? []);
+      setWhatsappAccounts(
+        sortWhatsAppConfigs(
+          (configsData ?? []) as (WhatsAppAccountSummary & { created_at?: string })[],
+        ),
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : t('errorLoad'));
     } finally {
@@ -235,6 +253,12 @@ export default function BroadcastsPage() {
             <TableBody>
               {broadcasts.map((broadcast) => {
                 const status = getBroadcastStatus(broadcast.status);
+                const channel =
+                  whatsappAccounts.length > 1 && broadcast.whatsapp_config_id
+                    ? whatsappAccounts.find(
+                        (a) => a.id === broadcast.whatsapp_config_id,
+                      ) ?? null
+                    : null;
                 return (
                   <TableRow
                     key={broadcast.id}
@@ -242,7 +266,14 @@ export default function BroadcastsPage() {
                     onClick={() => router.push(`/broadcasts/${broadcast.id}`)}
                   >
                     <TableCell className="font-medium text-foreground">
-                      {broadcast.name}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span>{broadcast.name}</span>
+                        {channel && (
+                          <Badge variant="outline" className="text-[10px]">
+                            {formatWhatsAppAccountLabel(channel)}
+                          </Badge>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell className="hidden text-muted-foreground md:table-cell">
                       {broadcast.template_name}

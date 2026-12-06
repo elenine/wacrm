@@ -42,6 +42,7 @@ export type VariableMapping =
 interface BroadcastPayload {
   name: string;
   template: MessageTemplate;
+  whatsappConfigId?: string | null;
   audience: AudienceConfig;
   variables: Record<string, VariableMapping>;
   /**
@@ -335,6 +336,9 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
         .insert({
           user_id: user.id,
           account_id: accountId,
+          ...(payload.whatsappConfigId
+            ? { whatsapp_config_id: payload.whatsappConfigId }
+            : {}),
           name: payload.name,
           template_name: payload.template.name,
           template_language: payload.template.language ?? 'en_US',
@@ -499,6 +503,9 @@ export function useBroadcastSending(): UseBroadcastSendingReturn {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 recipients: apiRecipients,
+                ...(payload.whatsappConfigId
+                  ? { whatsapp_config_id: payload.whatsappConfigId }
+                  : {}),
                 template_name: payload.template.name,
                 template_language: payload.template.language ?? 'en_US',
               }),

@@ -1,11 +1,15 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
 import { toast } from 'sonner';
-import { MessageTemplate } from '@/types';
+import type { MessageTemplate, WhatsAppAccountSummary } from '@/types';
+import {
+  WHATSAPP_ACCOUNT_SUMMARY_SELECT,
+  sortWhatsAppConfigs,
+} from '@/lib/whatsapp/config-lookup';
 import { Step1ChooseTemplate } from '@/components/broadcasts/step1-choose-template';
 import { Step2SelectAudience } from '@/components/broadcasts/step2-select-audience';
 import { Step3Personalize } from '@/components/broadcasts/step3-personalize';
@@ -29,6 +33,33 @@ export default function NewBroadcastPage() {
 
   const [currentStep, setCurrentStep] = useState(0);
   const [template, setTemplate] = useState<MessageTemplate | null>(null);
+  const [whatsappAccounts, setWhatsappAccounts] = useState<
+    WhatsAppAccountSummary[]
+  >([]);
+  const [selectedConfigId, setSelectedConfigId] = useState<string>('');
+
+  useEffect(() => {
+    if (!accountId) return;
+    let cancelled = false;
+    void (async () => {
+      const supabase = createClient();
+      const { data } = await supabase
+        .from('whatsapp_config')
+        .select(WHATSAPP_ACCOUNT_SUMMARY_SELECT)
+        .eq('account_id', accountId);
+      if (cancelled) return;
+      const sorted = sortWhatsAppConfigs(
+        (data ?? []) as (WhatsAppAccountSummary & { created_at?: string })[],
+      );
+      setWhatsappAccounts(sorted);
+      setSelectedConfigId((prev) =>
+        prev && sorted.some((a) => a.id === prev) ? prev : sorted[0]?.id ?? '',
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [accountId]);
   const [audience, setAudience] = useState<{
     type: 'all' | 'tags' | 'custom_field' | 'csv';
     tagIds?: string[];
@@ -53,6 +84,7 @@ export default function NewBroadcastPage() {
       const { broadcastId, interruption } = await createAndSendBroadcast({
         name,
         template,
+        whatsappConfigId: selectedConfigId || null,
         audience: {
           type: audience.type,
           tagIds: audience.tagIds,
@@ -106,6 +138,7 @@ export default function NewBroadcastPage() {
     const { error } = await supabase.from('broadcasts').insert({
       user_id: user.id,
       account_id: accountId,
+      ...(selectedConfigId ? { whatsapp_config_id: selectedConfigId } : {}),
       name: name.trim(),
       template_name: template.name,
       template_language: template.language ?? 'en_US',
@@ -194,6 +227,20 @@ export default function NewBroadcastPage() {
             <Step1ChooseTemplate
               selectedTemplate={template}
               onSelect={setTemplate}
+              whatsappAccounts={whatsappAccounts}
+              selectedConfigId={selectedConfigId}
+              onSelectConfigId={(nextId) => {
+                setSelectedConfigId(nextId);
+                const nextAcc = whatsappAccounts.find((a) => a.id === nextId);
+                if (
+                  template &&
+                  nextAcc?.waba_id &&
+                  template.waba_id &&
+                  template.waba_id !== nextAcc.waba_id
+                ) {
+                  setTemplate(null);
+                }
+              }}
               onNext={() => setCurrentStep(1)}
               onBack={() => router.push('/broadcasts')}
             />
@@ -222,6 +269,11 @@ export default function NewBroadcastPage() {
               name={name}
               onNameChange={setName}
               template={template}
+              selectedAccount={
+                whatsappAccounts.length > 1
+                  ? whatsappAccounts.find((a) => a.id === selectedConfigId) ?? null
+                  : null
+              }
               audience={audience}
               onSend={handleSend}
               onSaveDraft={handleSaveDraft}

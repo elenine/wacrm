@@ -8,7 +8,17 @@ import {
   CONVERSATION_SELECT,
   normalizeConversation,
 } from "@/lib/inbox/conversations";
-import type { Conversation, Message, Contact, ConversationStatus } from "@/types";
+import type {
+  Conversation,
+  Message,
+  Contact,
+  ConversationStatus,
+  WhatsAppAccountSummary,
+} from "@/types";
+import {
+  WHATSAPP_ACCOUNT_SUMMARY_SELECT,
+  sortWhatsAppConfigs,
+} from "@/lib/whatsapp/config-lookup";
 import { useRealtime } from "@/hooks/use-realtime";
 import { ConversationList } from "@/components/inbox/conversation-list";
 import { parseInboxFilter } from "@/lib/inbox/inbox-filters";
@@ -63,6 +73,9 @@ function InboxPageInner() {
   const [whatsappConnected, setWhatsappConnected] = useState<boolean | null>(
     null
   );
+  const [whatsappAccounts, setWhatsappAccounts] = useState<
+    WhatsAppAccountSummary[]
+  >([]);
   /**
    * Bumped whenever we want children (ConversationList, MessageThread)
    * to refetch from the DB — used as a safety net against missed
@@ -231,11 +244,14 @@ function InboxPageInner() {
 
       const { data } = await supabase
         .from("whatsapp_config")
-        .select("status")
-        .eq("account_id", accountId)
-        .maybeSingle();
+        .select(WHATSAPP_ACCOUNT_SUMMARY_SELECT)
+        .eq("account_id", accountId);
 
-      setWhatsappConnected(data?.status === "connected");
+      const sorted = sortWhatsAppConfigs(
+        (data ?? []) as (WhatsAppAccountSummary & { created_at?: string })[],
+      );
+      setWhatsappAccounts(sorted);
+      setWhatsappConnected(sorted.some((c) => c.status === "connected"));
     };
 
     checkConnection();
@@ -509,6 +525,32 @@ function InboxPageInner() {
     [activeConversation?.id, router]
   );
 
+  const handleConversationStarted = useCallback(
+    async (convId: string) => {
+      const supabase = createClient();
+      const { data, error } = await supabase
+        .from("conversations")
+        .select(CONVERSATION_SELECT)
+        .eq("id", convId)
+        .maybeSingle();
+
+      if (error || !data) {
+        await hydrateConversation(convId);
+        return;
+      }
+
+      const fetched = normalizeConversation(data);
+      setConversations((prev) => {
+        const exists = prev.some((c) => c.id === fetched.id);
+        return exists
+          ? prev.map((c) => (c.id === fetched.id ? fetched : c))
+          : [fetched, ...prev];
+      });
+      handleSelectConversation(fetched);
+    },
+    [hydrateConversation, handleSelectConversation]
+  );
+
   // Mobile "back" — deselect the conversation so the list pane comes
   // back. Also clears the ?c= param so a refresh lands on the list
   // instead of re-opening the thread the user just backed out of.
@@ -617,6 +659,8 @@ function InboxPageInner() {
             onConversationsLoaded={handleConversationsLoaded}
             resyncToken={resyncToken}
             initialFilter={parseInboxFilter(searchParams.get("filter"))}
+            whatsappAccounts={whatsappAccounts}
+            onConversationStarted={handleConversationStarted}
           />
         </div>
 
@@ -651,6 +695,7 @@ function InboxPageInner() {
             onRefresh={handleManualRefresh}
             contactPanelOpen={contactPanelOpen}
             onToggleContactPanel={handleToggleContactPanel}
+            whatsappAccounts={whatsappAccounts}
           />
         </div>
 

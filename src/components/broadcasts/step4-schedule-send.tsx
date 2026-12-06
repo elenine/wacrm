@@ -3,7 +3,8 @@
 import { useEffect, useState } from 'react';
 import { countAudience, type AudienceConfig } from '@/lib/broadcast-audience';
 import { createClient } from '@/lib/supabase/client';
-import { MessageTemplate } from '@/types';
+import type { MessageTemplate, WhatsAppAccountSummary } from '@/types';
+import { formatWhatsAppAccountLabel } from '@/lib/whatsapp/config-lookup';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -22,6 +23,7 @@ interface Step4Props {
   name: string;
   onNameChange: (name: string) => void;
   template: MessageTemplate;
+  selectedAccount?: WhatsAppAccountSummary | null;
   audience: AudienceConfig;
   onSend: () => void;
   onSaveDraft?: () => void;
@@ -34,6 +36,7 @@ export function Step4ScheduleSend({
   name,
   onNameChange,
   template,
+  selectedAccount,
   audience,
   onSend,
   onSaveDraft,
@@ -119,6 +122,16 @@ export function Step4ScheduleSend({
             <p className="text-xs text-muted-foreground">{t('scheduleSend.language')}</p>
             <p className="text-foreground">{template.language ?? 'en_US'}</p>
           </div>
+          {selectedAccount && (
+            <div>
+              <p className="text-xs text-muted-foreground">
+                {t('scheduleSend.whatsappAccount')}
+              </p>
+              <p className="text-foreground">
+                {formatWhatsAppAccountLabel(selectedAccount)}
+              </p>
+            </div>
+          )}
         </div>
       </div>
 

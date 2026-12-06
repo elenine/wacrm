@@ -95,7 +95,8 @@ export async function resolveTemplateRow(
   db: SupabaseClient,
   accountId: string,
   templateName: string,
-  requestedLanguage?: string | null
+  requestedLanguage?: string | null,
+  wabaId?: string | null
 ): Promise<ResolvedTemplate> {
   const { data } = await db
     .from('message_templates')
@@ -106,9 +107,25 @@ export async function resolveTemplateRow(
   // Sorted here rather than with `.order()` so the only query-builder
   // surface this helper depends on is select + eq — the same shape the
   // callers' existing fakes implement.
-  const rows = ((Array.isArray(data) ? data : []) as { language?: string }[])
+  const allRows = ((Array.isArray(data) ? data : []) as {
+    language?: string;
+    waba_id?: string | null;
+  }[])
     .slice()
     .sort((a, b) => (a.language ?? '').localeCompare(b.language ?? ''));
+
+  // When a specific WABA is targeted, prefer templates belonging to that
+  // WABA, falling back only to legacy rows with waba_id = null — never
+  // pick a template from a different WABA.
+  const rows = wabaId
+    ? (() => {
+        const exactWaba = allRows.filter((r) => r.waba_id === wabaId);
+        return exactWaba.length > 0
+          ? exactWaba
+          : allRows.filter((r) => !r.waba_id);
+      })()
+    : allRows;
+
   const fallbackLanguage = requestedLanguage || 'en_US';
 
   if (rows.length === 0) {

@@ -6,6 +6,7 @@ import {
   toErrorResponse,
 } from '@/lib/auth/account'
 import { decrypt } from '@/lib/whatsapp/encryption'
+import { listWhatsAppConfigs } from '@/lib/whatsapp/config-lookup'
 import { normalizeStatus } from '@/lib/whatsapp/template-status-normalize'
 import type { TemplateButton, TemplateSampleValues } from '@/types'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
@@ -131,7 +132,7 @@ function extractSampleValues(
   return sv
 }
 
-export async function POST() {
+export async function POST(request?: Request) {
   try {
     // Syncing rewrites the account-wide template catalog, which is
     // settings-class data: `canEditSettings` and the message_templates
@@ -142,165 +143,207 @@ export async function POST() {
     const limit = checkRateLimit(`whatsapp-admin:${userId}`, RATE_LIMITS.whatsappAdmin)
     if (!limit.success) return rateLimitResponse(limit)
 
-    const { data: config, error: configError } = await supabase
-      .from('whatsapp_config')
-      .select('*')
-      .eq('account_id', accountId)
-      .single()
+    const body = request
+      ? ((await request.json().catch(() => null)) as { whatsapp_config_id?: string } | null)
+      : null
+    const requestedConfigId =
+      typeof body?.whatsapp_config_id === 'string' && body.whatsapp_config_id.trim()
+        ? body.whatsapp_config_id.trim()
+        : null
 
-    if (configError || !config) {
+    const { configs, error: configError } = await listWhatsAppConfigs<{
+      id?: string
+      phone_number_id: string
+      waba_id: string | null
+      access_token: string
+      is_default?: boolean
+      created_at?: string
+    }>(supabase, accountId)
+
+    if (configError || configs.length === 0) {
       return NextResponse.json(
         {
-          error:
-            t('common.whatsappNotConfiguredConnect'),
+          error: t('common.whatsappNotConfiguredConnect'),
         },
         { status: 400 },
       )
     }
 
-    if (!config.waba_id) {
+    const targets = requestedConfigId
+      ? configs.filter((c) => c.id === requestedConfigId)
+      : configs
+
+    if (requestedConfigId && targets.length === 0) {
       return NextResponse.json(
-        {
-          error:
-            t('common.wabaIdMissing'),
-        },
+        { error: t('whatsappConfig.configNotFound') },
+        { status: 404 },
+      )
+    }
+
+    // Deduplicate by WABA id so multiple phone numbers sharing one WABA
+    // don't re-sync the exact same template catalog twice.
+    const seenWabas = new Set<string>()
+    const wabaConfigs = targets.filter((c) => {
+      if (!c.waba_id) return false
+      if (seenWabas.has(c.waba_id)) return false
+      seenWabas.add(c.waba_id)
+      return true
+    })
+
+    if (wabaConfigs.length === 0) {
+      return NextResponse.json(
+        { error: t('common.wabaIdMissing') },
         { status: 400 },
       )
     }
 
-    const accessToken = decrypt(config.access_token)
-
-    const metaTemplates: MetaTemplate[] = []
-    let nextUrl:
-      | string
-      | null = `${META_API_BASE}/${config.waba_id}/message_templates?limit=100&fields=id,name,language,status,category,components,quality_score`
-    const PAGE_CAP = 20
-    let pageCount = 0
-
-    while (nextUrl && pageCount < PAGE_CAP) {
-      pageCount++
-      const metaRes: Response = await fetch(nextUrl, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      })
-
-      if (!metaRes.ok) {
-        let metaErr = t('templates.metaApiStatus', { status: metaRes.status })
-        try {
-          const body = await metaRes.json()
-          if (body?.error?.message) metaErr = body.error.message
-        } catch {
-          // response wasn't JSON — keep the fallback
-        }
-        return NextResponse.json({ error: metaErr }, { status: 502 })
-      }
-
-      const metaBody: {
-        data?: MetaTemplate[]
-        paging?: { next?: string }
-      } = await metaRes.json()
-      if (metaBody.data) metaTemplates.push(...metaBody.data)
-      nextUrl = metaBody.paging?.next ?? null
-    }
-
+    let total = 0
     let inserted = 0
     let updated = 0
+    let truncated = false
     const errors: { name: string; language: string; message: string }[] = []
+    const PAGE_CAP = 20
 
-    for (const t of metaTemplates) {
-      const body = (t.components ?? []).find((c) => c.type === 'BODY')
-      const header = (t.components ?? []).find((c) => c.type === 'HEADER')
-      const footer = (t.components ?? []).find((c) => c.type === 'FOOTER')
-      const buttons = (t.components ?? []).find((c) => c.type === 'BUTTONS')
+    for (const config of wabaConfigs) {
+      const wabaId = config.waba_id!
+      const accessToken = decrypt(config.access_token)
 
-      const parsedButtons = parseButtons(buttons?.buttons)
-      const sampleValues = extractSampleValues(body, header)
+      const metaTemplates: MetaTemplate[] = []
+      let nextUrl:
+        | string
+        | null = `${META_API_BASE}/${wabaId}/message_templates?limit=100&fields=id,name,language,status,category,components,quality_score`
+      let pageCount = 0
 
-      const headerFormat = header?.format?.toUpperCase()
-      const headerType =
-        headerFormat === 'TEXT' ||
-        headerFormat === 'IMAGE' ||
-        headerFormat === 'VIDEO' ||
-        headerFormat === 'DOCUMENT'
-          ? headerFormat.toLowerCase()
-          : null
-
-      const row = {
-        // Account tenancy. account_id is NOT NULL on message_templates
-        // post-017, so an INSERT without it errors.
-        account_id: accountId,
-        name: t.name,
-        category: normalizeCategory(t.category),
-        language: t.language,
-        header_type: headerType,
-        header_content: header?.text ?? null,
-        header_handle: header?.example?.header_handle?.[0] ?? null,
-        body_text: body?.text ?? '',
-        footer_text: footer?.text ?? null,
-        buttons: parsedButtons.length ? parsedButtons : null,
-        sample_values: sampleValues,
-        status: normalizeStatus(t.status),
-        meta_template_id: t.id,
-        quality_score: normalizeQualityScore(t.quality_score),
-        updated_at: new Date().toISOString(),
-      }
-
-      const { data: matches, error: lookupErr } = await supabase
-        .from('message_templates')
-        .select('id')
-        .eq('account_id', accountId)
-        .eq('name', t.name)
-        .eq('language', t.language)
-        .order('updated_at', { ascending: false })
-        .order('id')
-        .limit(1)
-      const existing = matches?.[0]
-
-      if (lookupErr) {
-        errors.push({
-          name: t.name,
-          language: t.language,
-          message: lookupErr.message,
+      while (nextUrl && pageCount < PAGE_CAP) {
+        pageCount++
+        const metaRes: Response = await fetch(nextUrl, {
+          headers: { Authorization: `Bearer ${accessToken}` },
         })
-        continue
+
+        if (!metaRes.ok) {
+          let metaErr = t('templates.metaApiStatus', { status: metaRes.status })
+          try {
+            const errBody = await metaRes.json()
+            if (errBody?.error?.message) metaErr = errBody.error.message
+          } catch {
+            // response wasn't JSON — keep the fallback
+          }
+          return NextResponse.json({ error: metaErr }, { status: 502 })
+        }
+
+        const metaBody: {
+          data?: MetaTemplate[]
+          paging?: { next?: string }
+        } = await metaRes.json()
+        if (metaBody.data) metaTemplates.push(...metaBody.data)
+        nextUrl = metaBody.paging?.next ?? null
       }
 
-      if (existing?.id) {
-        const { error: updErr } = await supabase
-          .from('message_templates')
-          .update(row)
-          .eq('id', existing.id)
-        if (updErr) {
-          errors.push({
-            name: t.name,
-            language: t.language,
-            message: updErr.message,
-          })
-        } else {
-          updated++
+      if (pageCount >= PAGE_CAP && nextUrl !== null) {
+        truncated = true
+      }
+      total += metaTemplates.length
+
+      for (const tmpl of metaTemplates) {
+        const tmplBody = (tmpl.components ?? []).find((c) => c.type === 'BODY')
+        const header = (tmpl.components ?? []).find((c) => c.type === 'HEADER')
+        const footer = (tmpl.components ?? []).find((c) => c.type === 'FOOTER')
+        const buttons = (tmpl.components ?? []).find((c) => c.type === 'BUTTONS')
+
+        const parsedButtons = parseButtons(buttons?.buttons)
+        const sampleValues = extractSampleValues(tmplBody, header)
+
+        const headerFormat = header?.format?.toUpperCase()
+        const headerType =
+          headerFormat === 'TEXT' ||
+          headerFormat === 'IMAGE' ||
+          headerFormat === 'VIDEO' ||
+          headerFormat === 'DOCUMENT'
+            ? headerFormat.toLowerCase()
+            : null
+
+        const row = {
+          // Account tenancy. account_id is NOT NULL on message_templates
+          // post-017, so an INSERT without it errors.
+          account_id: accountId,
+          waba_id: wabaId,
+          name: tmpl.name,
+          category: normalizeCategory(tmpl.category),
+          language: tmpl.language,
+          header_type: headerType,
+          header_content: header?.text ?? null,
+          header_handle: header?.example?.header_handle?.[0] ?? null,
+          body_text: tmplBody?.text ?? '',
+          footer_text: footer?.text ?? null,
+          buttons: parsedButtons.length ? parsedButtons : null,
+          sample_values: sampleValues,
+          status: normalizeStatus(tmpl.status),
+          meta_template_id: tmpl.id,
+          quality_score: normalizeQualityScore(tmpl.quality_score),
+          updated_at: new Date().toISOString(),
         }
-      } else {
-        const { error: insErr } = await supabase
+
+        const { data: matches, error: lookupErr } = await supabase
           .from('message_templates')
-          .insert({ ...row, user_id: userId })
-        if (insErr) {
+          .select('id, waba_id')
+          .eq('account_id', accountId)
+          .eq('name', tmpl.name)
+          .eq('language', tmpl.language)
+          .order('updated_at', { ascending: false })
+          .order('id')
+
+        if (lookupErr) {
           errors.push({
-            name: t.name,
-            language: t.language,
-            message: insErr.message,
+            name: tmpl.name,
+            language: tmpl.language,
+            message: lookupErr.message,
           })
+          continue
+        }
+
+        const candidateRows = (matches ?? []) as { id: string; waba_id?: string | null }[]
+        const existing =
+          candidateRows.find((m) => m.waba_id === wabaId) ??
+          candidateRows.find((m) => !m.waba_id)
+
+        if (existing?.id) {
+          const { error: updErr } = await supabase
+            .from('message_templates')
+            .update(row)
+            .eq('id', existing.id)
+          if (updErr) {
+            errors.push({
+              name: tmpl.name,
+              language: tmpl.language,
+              message: updErr.message,
+            })
+          } else {
+            updated++
+          }
         } else {
-          inserted++
+          const { error: insErr } = await supabase
+            .from('message_templates')
+            .insert({ ...row, user_id: userId })
+          if (insErr) {
+            errors.push({
+              name: tmpl.name,
+              language: tmpl.language,
+              message: insErr.message,
+            })
+          } else {
+            inserted++
+          }
         }
       }
     }
 
     return NextResponse.json({
       success: errors.length === 0,
-      total: metaTemplates.length,
+      total,
       inserted,
       updated,
       errors,
-      truncated: pageCount >= PAGE_CAP && nextUrl !== null,
+      truncated,
     })
   } catch (error) {
     // Auth failures map to 401/403 rather than being folded into the

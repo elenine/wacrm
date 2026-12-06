@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { decrypt } from '@/lib/whatsapp/encryption'
+import { resolveWhatsAppConfig } from '@/lib/whatsapp/config-lookup'
 import {
   getSubscribedApps,
   verifyPhoneNumber,
@@ -32,7 +33,7 @@ const t = getT('Api')
  * rather than a generic error toast. The combined `live` flag is
  * what the UI badges on.
  */
-export async function GET() {
+export async function GET(request?: Request) {
   const supabase = await createClient()
   const {
     data: { user },
@@ -45,9 +46,6 @@ export async function GET() {
   const limit = checkRateLimit(`whatsapp-admin:${user.id}`, RATE_LIMITS.whatsappAdmin)
   if (!limit.success) return rateLimitResponse(limit)
 
-  // whatsapp_config is one-row-per-account post-017. Resolve the
-  // caller's account_id so a teammate who joined an existing account
-  // sees the same registration state as the admin who set it up.
   const { data: profile } = await supabase
     .from('profiles')
     .select('account_id')
@@ -62,11 +60,11 @@ export async function GET() {
     })
   }
 
-  const { data: config } = await supabase
-    .from('whatsapp_config')
-    .select('*')
-    .eq('account_id', accountId)
-    .maybeSingle()
+  const requestedId = request ? new URL(request.url).searchParams.get('id') : null
+  const { config } = await resolveWhatsAppConfig(supabase, accountId, {
+    configId: requestedId,
+    strict: Boolean(requestedId),
+  })
 
   if (!config) {
     return NextResponse.json({

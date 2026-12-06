@@ -163,6 +163,51 @@ BEGIN
     RAISE EXCEPTION 'anon can execute dashboard_overview — migration 059 grants are wrong';
   END IF;
 
+  -- 062_multi_whatsapp_accounts assertions.
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'whatsapp_config_account_id_key'
+      AND conrelid = 'public.whatsapp_config'::regclass
+  ) THEN
+    RAISE EXCEPTION 'whatsapp_config_account_id_key still exists — migration 062 did not apply';
+  END IF;
+  IF to_regclass('public.idx_whatsapp_config_one_default_per_account') IS NULL THEN
+    RAISE EXCEPTION 'idx_whatsapp_config_one_default_per_account is missing — migration 062 did not apply';
+  END IF;
+  IF to_regclass('public.idx_conversations_account_contact_config') IS NULL THEN
+    RAISE EXCEPTION 'idx_conversations_account_contact_config is missing — migration 062 did not apply';
+  END IF;
+  IF to_regclass('public.message_templates_account_waba_name_language_key') IS NULL THEN
+    RAISE EXCEPTION 'message_templates_account_waba_name_language_key is missing — migration 062 did not apply';
+  END IF;
+  IF to_regclass('public.idx_one_active_run_per_conversation') IS NULL THEN
+    RAISE EXCEPTION 'idx_one_active_run_per_conversation is missing — migration 062 did not apply';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'conversations' AND column_name = 'whatsapp_config_id'
+  ) THEN
+    RAISE EXCEPTION 'conversations.whatsapp_config_id is missing — migration 062 did not apply';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'message_templates' AND column_name = 'waba_id'
+  ) THEN
+    RAISE EXCEPTION 'message_templates.waba_id is missing — migration 062 did not apply';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'broadcasts' AND column_name = 'whatsapp_config_id'
+  ) THEN
+    RAISE EXCEPTION 'broadcasts.whatsapp_config_id is missing — migration 062 did not apply';
+  END IF;
+  IF to_regprocedure('public.set_default_whatsapp_config(uuid)') IS NULL THEN
+    RAISE EXCEPTION 'public.set_default_whatsapp_config(uuid) is missing — migration 062 did not apply';
+  END IF;
+  IF has_function_privilege('anon', 'public.set_default_whatsapp_config(uuid)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'anon can execute set_default_whatsapp_config — migration 062 grants are wrong';
+  END IF;
+
   RAISE NOTICE 'schema verification passed';
 END
 $$;

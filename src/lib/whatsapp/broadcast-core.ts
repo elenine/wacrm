@@ -20,6 +20,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { sendTemplateMessage } from '@/lib/whatsapp/meta-api';
 import { decrypt } from '@/lib/whatsapp/encryption';
+import { resolveWhatsAppConfig } from '@/lib/whatsapp/config-lookup';
 import {
   parseInternationalPhone,
   phoneVariants,
@@ -52,6 +53,7 @@ export interface CreateBroadcastParams {
   name?: string | null;
   templateName: string;
   templateLanguage?: string | null;
+  whatsappConfigId?: string | null;
   recipients: BroadcastRecipientInput[];
 }
 
@@ -113,11 +115,10 @@ export async function createBroadcast(
 
   // Config (fail fast + provides the audit trail owner already resolved
   // by the caller). Meta send needs phone_number_id + decrypted token.
-  const { data: config, error: configError } = await db
-    .from('whatsapp_config')
-    .select('*')
-    .eq('account_id', accountId)
-    .single();
+  const { config, error: configError } = await resolveWhatsAppConfig(db, accountId, {
+    configId: params.whatsappConfigId,
+    strict: Boolean(params.whatsappConfigId),
+  });
   if (configError || !config) {
     throw new BroadcastError(
       'whatsapp_not_configured',
@@ -133,7 +134,8 @@ export async function createBroadcast(
     db,
     accountId,
     templateName,
-    params.templateLanguage
+    params.templateLanguage,
+    config.waba_id ?? null
   );
   if (resolvedTemplate.malformed) {
     throw new BroadcastError(
@@ -226,6 +228,16 @@ export async function createBroadcast(
   }
 
   const broadcastId = createdRows[0].broadcast_id as string;
+
+  // Stamp the sending channel on the broadcast row while keeping the
+  // existing 8-arg RPC signature intact.
+  if (config.id) {
+    await db
+      .from('broadcasts')
+      .update({ whatsapp_config_id: config.id })
+      .eq('id', broadcastId)
+      .eq('account_id', accountId);
+  }
 
   // Pair each inserted recipient row back to its phone/params by
   // contact_id — unambiguous now that duplicates are collapsed.

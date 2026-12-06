@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-let storedConfig: Record<string, unknown> | null = null
+let storedConfigs: Record<string, unknown>[] = []
 const getPhoneNumberHealth = vi.fn()
 
 vi.mock('@/lib/auth/account', async () => {
@@ -17,7 +17,9 @@ vi.mock('@/lib/auth/account', async () => {
           const b: Record<string, unknown> = {}
           b.select = () => b
           b.eq = () => b
-          b.maybeSingle = async () => ({ data: storedConfig, error: null })
+          b.maybeSingle = async () => ({ data: storedConfigs[0] ?? null, error: null })
+          b.then = (resolve: (v: unknown) => unknown) =>
+            resolve({ data: storedConfigs, error: null })
           return b
         },
       },
@@ -33,19 +35,25 @@ vi.mock('@/lib/whatsapp/meta-api', () => ({
 import { GET } from './route'
 
 beforeEach(() => {
-  storedConfig = null
+  storedConfigs = []
   getPhoneNumberHealth.mockReset()
 })
 
 describe('GET /api/whatsapp/health', () => {
   it('reports disconnected without calling Meta when no number is connected', async () => {
     const res = await GET()
-    expect(await res.json()).toMatchObject({ state: 'disconnected', quality: 'UNKNOWN', limit: null })
+    expect(await res.json()).toMatchObject({
+      state: 'disconnected',
+      quality: 'UNKNOWN',
+      limit: null,
+      connectedCount: 0,
+      totalCount: 0,
+    })
     expect(getPhoneNumberHealth).not.toHaveBeenCalled()
   })
 
   it('returns the quality rating and messaging limit from Meta', async () => {
-    storedConfig = { phone_number_id: 'pn-1', access_token: 'enc', status: 'connected' }
+    storedConfigs = [{ id: 'cfg-1', phone_number_id: 'pn-1', access_token: 'enc', status: 'connected', is_default: true }]
     getPhoneNumberHealth.mockResolvedValue({
       id: 'pn-1',
       display_phone_number: '+44 7700 900123',
@@ -60,11 +68,36 @@ describe('GET /api/whatsapp/health', () => {
       displayPhoneNumber: '+44 7700 900123',
       quality: 'GREEN',
       limit: { kind: 'tier', perDay: 2000 },
+      connectedCount: 1,
+      totalCount: 1,
+    })
+  })
+
+  it('reports connectedCount and totalCount across multiple numbers and honors ?id=', async () => {
+    storedConfigs = [
+      { id: 'cfg-1', phone_number_id: 'pn-1', access_token: 'enc-1', status: 'connected', is_default: true },
+      { id: 'cfg-2', phone_number_id: 'pn-2', access_token: 'enc-2', status: 'connected', is_default: false },
+    ]
+    getPhoneNumberHealth.mockResolvedValue({
+      id: 'pn-2',
+      display_phone_number: '+1 555 0200',
+      quality_rating: 'GREEN',
+      whatsapp_business_manager_messaging_limit: 'TIER_10K',
+    })
+    const res = await GET(new Request('http://localhost/api/whatsapp/health?id=cfg-2'))
+    expect(getPhoneNumberHealth).toHaveBeenCalledWith({ phoneNumberId: 'pn-2', accessToken: 'plain:enc-2' })
+    expect(await res.json()).toEqual({
+      state: 'connected',
+      displayPhoneNumber: '+1 555 0200',
+      quality: 'GREEN',
+      limit: { kind: 'tier', perDay: 10000 },
+      connectedCount: 2,
+      totalCount: 2,
     })
   })
 
   it('degrades to unavailable when Meta rejects the lookup', async () => {
-    storedConfig = { phone_number_id: 'pn-1', access_token: 'enc', status: 'connected' }
+    storedConfigs = [{ id: 'cfg-1', phone_number_id: 'pn-1', access_token: 'enc', status: 'connected', is_default: true }]
     getPhoneNumberHealth.mockRejectedValue(new Error('expired token'))
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const res = await GET()

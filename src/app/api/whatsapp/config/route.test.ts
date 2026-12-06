@@ -5,6 +5,7 @@ let signedIn = true
 
 const configInserts: Record<string, unknown>[] = []
 const configUpdates: Record<string, unknown>[] = []
+const rpcCalls: { name: string; args: unknown }[] = []
 let configDeletes = 0
 
 const STORED_CONFIG = {
@@ -15,14 +16,29 @@ const STORED_CONFIG = {
   status: 'connected',
   registered_at: null,
   verify_token: null,
+  is_default: true,
 }
 
-let storedConfig: Omit<typeof STORED_CONFIG, 'registered_at'> & {
+type StoredConfigRow = Omit<typeof STORED_CONFIG, 'registered_at'> & {
   registered_at: string | null
-} | null = null
+  label?: string | null
+}
+
+let storedConfig: StoredConfigRow | null = null
+let storedConfigs: StoredConfigRow[] | null = null
+
+function activeStoredConfigs(): StoredConfigRow[] {
+  if (storedConfigs !== null) return storedConfigs
+  return storedConfig ? [storedConfig] : []
+}
 
 function makeSupabaseMock() {
   function builder(table: string) {
+    let didInsert = false
+    let didUpdate = false
+    let didDelete = false
+    const eqFilters: Record<string, unknown> = {}
+
     const result = () => {
       switch (table) {
         case 'profiles':
@@ -32,31 +48,54 @@ function makeSupabaseMock() {
           }
         case 'accounts':
           return { data: { id: 'acct-1', name: 'Acme' }, error: null }
-        case 'whatsapp_config':
-          return { data: storedConfig, error: null }
+        case 'whatsapp_config': {
+          const rows = activeStoredConfigs()
+          if (didInsert) {
+            return { data: { id: 'cfg-new', ...configInserts[configInserts.length - 1] }, error: null }
+          }
+          if (typeof eqFilters.id === 'string') {
+            return { data: rows.find((r) => r.id === eqFilters.id) ?? null, error: null }
+          }
+          return { data: rows[0] ?? null, error: null }
+        }
         default:
           return { data: null, error: null }
       }
     }
 
+    const listResult = () => {
+      if (table === 'whatsapp_config' && !didInsert && !didUpdate && !didDelete) {
+        return { data: activeStoredConfigs(), error: null }
+      }
+      return { data: null, error: null }
+    }
+
     const b: Record<string, unknown> = {}
     const chain = () => b
-    for (const m of ['select', 'eq', 'neq']) b[m] = vi.fn(chain)
+    b.select = vi.fn(chain)
+    b.neq = vi.fn(chain)
+    b.eq = vi.fn((col: string, val: unknown) => {
+      eqFilters[col] = val
+      return b
+    })
     b.insert = vi.fn((row: Record<string, unknown>) => {
+      didInsert = true
       if (table === 'whatsapp_config') configInserts.push(row)
       return b
     })
     b.update = vi.fn((patch: Record<string, unknown>) => {
+      didUpdate = true
       if (table === 'whatsapp_config') configUpdates.push(patch)
       return b
     })
     b.delete = vi.fn(() => {
+      didDelete = true
       if (table === 'whatsapp_config') configDeletes += 1
       return b
     })
     b.single = vi.fn(async () => result())
     b.maybeSingle = vi.fn(async () => result())
-    b.then = (resolve: (v: unknown) => unknown) => resolve({ data: null, error: null })
+    b.then = (resolve: (v: unknown) => unknown) => resolve(listResult())
     return b
   }
 
@@ -69,6 +108,10 @@ function makeSupabaseMock() {
       ),
     },
     from: vi.fn((table: string) => builder(table)),
+    rpc: vi.fn(async (name: string, args: unknown) => {
+      rpcCalls.push({ name, args })
+      return { data: null, error: null }
+    }),
   }
 }
 
@@ -106,7 +149,7 @@ const meta = vi.hoisted(() => ({
 }))
 vi.mock('@/lib/whatsapp/meta-api', () => meta)
 
-import { DELETE, GET, POST } from './route'
+import { DELETE, GET, PATCH, POST } from './route'
 import { __resetRateLimitForTests } from '@/lib/rate-limit'
 
 function saveConfig(overrides: Record<string, unknown> = {}) {
@@ -140,8 +183,10 @@ beforeEach(() => {
   callerRole = 'admin'
   signedIn = true
   storedConfig = null
+  storedConfigs = null
   configInserts.length = 0
   configUpdates.length = 0
+  rpcCalls.length = 0
   configDeletes = 0
   serviceRole.lookups = 0
   supabaseMock = makeSupabaseMock()
@@ -264,5 +309,118 @@ describe('GET /api/whatsapp/config', () => {
     expect(body.connected).toBe(true)
     expect(JSON.stringify(body)).not.toContain('plaintext-token')
     expect(JSON.stringify(body)).not.toContain('enc-token')
+  })
+})
+
+describe('multi-WhatsApp account CRUD', () => {
+  const SECOND_CONFIG: StoredConfigRow = {
+    id: 'cfg-2',
+    phone_number_id: '777888999',
+    waba_id: '444555666',
+    access_token: 'enc-token',
+    status: 'connected',
+    registered_at: null,
+    verify_token: null,
+    is_default: false,
+    label: 'Support',
+  }
+
+  it('adds a second WhatsApp account when create_new=true without overwriting the first', async () => {
+    storedConfigs = [STORED_CONFIG]
+    meta.verifyPhoneNumber.mockResolvedValueOnce({
+      id: '777888999',
+      display_phone_number: '+1 555 0200',
+    })
+    meta.listWabaPhoneNumbers.mockResolvedValueOnce([{ id: '777888999' }])
+
+    const res = await saveConfig({
+      create_new: true,
+      phone_number_id: '777888999',
+      label: 'Support',
+    })
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(body).toMatchObject({ success: true, saved: true, config_id: 'cfg-new' })
+    expect(configInserts).toHaveLength(1)
+    expect(configInserts[0]).toMatchObject({
+      phone_number_id: '777888999',
+      label: 'Support',
+      is_default: false,
+    })
+    expect(configUpdates).toHaveLength(0)
+  })
+
+  it('rejects adding a duplicate phone_number_id inside the same workspace', async () => {
+    storedConfigs = [STORED_CONFIG]
+
+    const res = await saveConfig({
+      create_new: true,
+      phone_number_id: STORED_CONFIG.phone_number_id,
+    })
+
+    expect(res.status).toBe(409)
+    expect(configInserts).toHaveLength(0)
+  })
+
+  it('updates label and default account via PATCH', async () => {
+    storedConfigs = [STORED_CONFIG, SECOND_CONFIG]
+
+    const res = await PATCH(
+      new Request('http://localhost/api/whatsapp/config', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: 'cfg-2',
+          label: 'VIP Support',
+          is_default: true,
+        }),
+      }),
+    )
+
+    expect(res.status).toBe(200)
+    expect(rpcCalls).toEqual([
+      { name: 'set_default_whatsapp_config', args: { p_config_id: 'cfg-2' } },
+    ])
+    expect(configUpdates[0]).toMatchObject({ label: 'VIP Support' })
+  })
+
+  it('requires ?id= on DELETE when multiple WhatsApp accounts exist and deletes by id', async () => {
+    storedConfigs = [STORED_CONFIG, SECOND_CONFIG]
+
+    const missingId = await DELETE(
+      new Request('http://localhost/api/whatsapp/config', { method: 'DELETE' }),
+    )
+    expect(missingId.status).toBe(400)
+    expect(configDeletes).toBe(0)
+
+    const withId = await DELETE(
+      new Request('http://localhost/api/whatsapp/config?id=cfg-2', {
+        method: 'DELETE',
+      }),
+    )
+    expect(withId.status).toBe(200)
+    expect(configDeletes).toBe(1)
+  })
+
+  it('selects a specific account on GET ?id= and reports counts', async () => {
+    storedConfigs = [STORED_CONFIG, SECOND_CONFIG]
+
+    const res = await GET(
+      new Request('http://localhost/api/whatsapp/config?id=cfg-2'),
+    )
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(body).toMatchObject({
+      id: 'cfg-2',
+      connected: true,
+      accounts_count: 2,
+      connected_count: 2,
+    })
+    expect(meta.verifyPhoneNumber).toHaveBeenCalledWith({
+      phoneNumberId: '777888999',
+      accessToken: 'plaintext-token',
+    })
   })
 })

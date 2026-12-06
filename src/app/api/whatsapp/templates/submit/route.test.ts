@@ -7,7 +7,10 @@ type Write = {
 }
 
 const writes: Write[] = []
-let existingTemplate: Record<string, unknown> | null = null
+let existingTemplates: Record<string, unknown>[] = []
+let whatsappConfigs: Record<string, unknown>[] = [
+  { id: 'cfg-1', phone_number_id: 'pn-1', waba_id: 'waba-1', access_token: 'enc', is_default: true },
+]
 
 function makeSupabaseMock() {
   function builder(table: string) {
@@ -19,14 +22,19 @@ function makeSupabaseMock() {
         case 'accounts':
           return { data: { id: 'acct-1', name: 'Acme' }, error: null }
         case 'whatsapp_config':
-          return { data: { waba_id: 'waba-1', access_token: 'enc' }, error: null }
+          return { data: whatsappConfigs[0] ?? null, error: null }
         case 'message_templates':
           return write
             ? { data: { id: 'tpl-1', ...write.row }, error: null }
-            : { data: existingTemplate, error: null }
+            : { data: existingTemplates[0] ?? null, error: null }
         default:
           return { data: null, error: null }
       }
+    }
+    const listResult = () => {
+      if (table === 'whatsapp_config') return { data: whatsappConfigs, error: null }
+      if (table === 'message_templates' && !write) return { data: existingTemplates, error: null }
+      return result()
     }
     const b: Record<string, unknown> = {}
     b.select = vi.fn(() => b)
@@ -45,6 +53,7 @@ function makeSupabaseMock() {
     }
     b.single = vi.fn(async () => result())
     b.maybeSingle = vi.fn(async () => result())
+    b.then = (resolve: (v: unknown) => unknown) => resolve(listResult())
     return b
   }
 
@@ -75,7 +84,7 @@ vi.mock('@/lib/whatsapp/encryption', () => ({
 import { POST } from './route'
 import { __resetRateLimitForTests } from '@/lib/rate-limit'
 
-function submit() {
+function submit(extra: Record<string, unknown> = {}) {
   return POST(
     new Request('http://localhost/api/whatsapp/templates/submit', {
       method: 'POST',
@@ -85,6 +94,7 @@ function submit() {
         category: 'Utility',
         language: 'en_US',
         body_text: 'Your order shipped.',
+        ...extra,
       }),
     }),
   )
@@ -93,7 +103,10 @@ function submit() {
 beforeEach(() => {
   __resetRateLimitForTests()
   writes.length = 0
-  existingTemplate = null
+  existingTemplates = []
+  whatsappConfigs = [
+    { id: 'cfg-1', phone_number_id: 'pn-1', waba_id: 'waba-1', access_token: 'enc', is_default: true },
+  ]
   submitMessageTemplate.mockReset()
   supabaseMock = makeSupabaseMock()
   vi.stubEnv('WHATSAPP_TEMPLATES_DRY_RUN', 'true')
@@ -120,7 +133,7 @@ describe('POST /api/whatsapp/templates/submit', () => {
 
   it('refuses to create a template whose name and language already exist linked to Meta', async () => {
     vi.stubEnv('WHATSAPP_TEMPLATES_DRY_RUN', 'false')
-    existingTemplate = { id: 'tpl-teammate', status: 'APPROVED', meta_template_id: 'meta-9' }
+    existingTemplates = [{ id: 'tpl-teammate', waba_id: 'waba-1', status: 'APPROVED', meta_template_id: 'meta-9' }]
 
     const res = await submit()
 
@@ -132,7 +145,7 @@ describe('POST /api/whatsapp/templates/submit', () => {
   })
 
   it('refuses a create over a non-draft row even without a Meta id', async () => {
-    existingTemplate = { id: 'tpl-2', status: 'PENDING', meta_template_id: null }
+    existingTemplates = [{ id: 'tpl-2', waba_id: 'waba-1', status: 'PENDING', meta_template_id: null }]
 
     const res = await submit()
 
@@ -141,7 +154,7 @@ describe('POST /api/whatsapp/templates/submit', () => {
   })
 
   it('re-submits an unsubmitted draft in place without rewriting its author', async () => {
-    existingTemplate = { id: 'tpl-draft', status: 'DRAFT', meta_template_id: null }
+    existingTemplates = [{ id: 'tpl-draft', waba_id: 'waba-1', status: 'DRAFT', meta_template_id: null }]
 
     const res = await submit()
 
@@ -161,7 +174,7 @@ describe('POST /api/whatsapp/templates/submit', () => {
 
   it('records a Meta rejection on the existing draft only while it is still unlinked', async () => {
     vi.stubEnv('WHATSAPP_TEMPLATES_DRY_RUN', 'false')
-    existingTemplate = { id: 'tpl-draft', status: 'DRAFT', meta_template_id: null }
+    existingTemplates = [{ id: 'tpl-draft', waba_id: 'waba-1', status: 'DRAFT', meta_template_id: null }]
     submitMessageTemplate.mockRejectedValue(new Error('Meta said no'))
 
     const res = await submit()
@@ -188,5 +201,25 @@ describe('POST /api/whatsapp/templates/submit', () => {
     expect(writes).toHaveLength(1)
     expect(writes[0].kind).toBe('insert')
     expect(writes[0].row).toMatchObject({ status: 'DRAFT', user_id: 'user-1' })
+  })
+
+  it('submits to the selected whatsapp_config_id WABA and stamps waba_id on the row', async () => {
+    vi.stubEnv('WHATSAPP_TEMPLATES_DRY_RUN', 'false')
+    whatsappConfigs = [
+      { id: 'cfg-1', phone_number_id: 'pn-1', waba_id: 'waba-1', access_token: 'enc', is_default: true },
+      { id: 'cfg-2', phone_number_id: 'pn-2', waba_id: 'waba-2', access_token: 'enc', is_default: false },
+    ]
+    existingTemplates = [
+      { id: 'tpl-waba1', waba_id: 'waba-1', status: 'APPROVED', meta_template_id: 'meta-1' },
+    ]
+    submitMessageTemplate.mockResolvedValueOnce({ id: 'meta-2', status: 'PENDING' })
+
+    const res = await submit({ whatsapp_config_id: 'cfg-2' })
+
+    expect(res.status).toBe(200)
+    expect(submitMessageTemplate).toHaveBeenCalledWith(
+      expect.objectContaining({ wabaId: 'waba-2' }),
+    )
+    expect(writes[0].row).toMatchObject({ waba_id: 'waba-2' })
   })
 })

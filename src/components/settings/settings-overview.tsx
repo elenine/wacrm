@@ -28,6 +28,7 @@ interface OverviewCounts {
 interface WhatsAppStatus {
   configured: boolean;
   connected: boolean;
+  connectedCount?: number;
 }
 
 export function SettingsOverview({
@@ -119,18 +120,25 @@ export function SettingsOverview({
     // WhatsApp connection status — slower, independent.
     (async () => {
       setWhatsappLoading(true);
-      const [row, health] = await Promise.allSettled([
+      const [rows, health] = await Promise.allSettled([
         supabase
           .from('whatsapp_config')
-          .select('phone_number_id')
-          .eq('account_id', acctId)
-          .maybeSingle(),
+          .select('phone_number_id, status')
+          .eq('account_id', acctId),
         fetch('/api/whatsapp/config', { cache: 'no-store' }).then((r) => r.json()),
       ]);
       if (cancelled) return;
+      const configRows =
+        rows.status === 'fulfilled' && Array.isArray(rows.value.data)
+          ? rows.value.data
+          : [];
+      const connectedCount = configRows.filter((r) => r.status === 'connected').length;
       setWhatsapp({
-        configured: row.status === 'fulfilled' && !!row.value.data?.phone_number_id,
-        connected: health.status === 'fulfilled' && !!health.value?.connected,
+        configured: configRows.length > 0,
+        connected:
+          connectedCount > 0 ||
+          (health.status === 'fulfilled' && !!health.value?.connected),
+        connectedCount,
       });
       setWhatsappLoading(false);
     })();
@@ -163,7 +171,10 @@ export function SettingsOverview({
         t('notSetup')
       ) : whatsapp.connected ? (
         <>
-          <StatusDot tone="ok" /> {t('connected')}
+          <StatusDot tone="ok" />{' '}
+          {(whatsapp.connectedCount ?? 0) > 1
+            ? t('connectedCount', { count: whatsapp.connectedCount! })
+            : t('connected')}
         </>
       ) : (
         <>

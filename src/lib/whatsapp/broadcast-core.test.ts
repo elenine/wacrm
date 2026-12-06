@@ -51,9 +51,13 @@ describe('createBroadcast validation', () => {
 // Build a Supabase-shaped mock that gets createBroadcast past its config +
 // template lookups and into persistence. `rpcResult` is what the atomic
 // create_broadcast_with_recipients RPC returns.
-function makeDb(rpcResult: { data: unknown; error: unknown }) {
+function makeDb(
+  rpcResult: { data: unknown; error: unknown },
+  configs: Record<string, unknown>[] = [{ id: 'cfg-1', phone_number_id: 'pn-1', waba_id: 'waba-1', access_token: 'enc', is_default: true }],
+) {
   const calls = {
     rpc: [] as { name: string; args: unknown }[],
+    broadcastUpdates: [] as Record<string, unknown>[],
     // Incremented if the OLD non-atomic path (a direct broadcasts /
     // broadcast_recipients insert) is ever reached — it must not be.
     usedDirectInsert: 0,
@@ -63,13 +67,7 @@ function makeDb(rpcResult: { data: unknown; error: unknown }) {
       if (table === 'whatsapp_config') {
         return {
           select: () => ({
-            eq: () => ({
-              single: () =>
-                Promise.resolve({
-                  data: { phone_number_id: 'pn-1', access_token: 'enc' },
-                  error: null,
-                }),
-            }),
+            eq: () => Promise.resolve({ data: configs, error: null }),
           }),
         };
       }
@@ -78,19 +76,31 @@ function makeDb(rpcResult: { data: unknown; error: unknown }) {
           select: () => chain,
           eq: () => chain,
           maybeSingle: () => Promise.resolve({ data: null, error: null }),
+          then: (resolve: (r: { data: unknown[]; error: null }) => unknown) =>
+            resolve({ data: [], error: null }),
         };
         return chain;
       }
       if (table === 'broadcasts' || table === 'broadcast_recipients') {
-        calls.usedDirectInsert++;
-        return {
-          insert: () => ({
-            select: () => ({
-              single: () =>
-                Promise.resolve({ data: { id: 'orphan' }, error: null }),
-            }),
-          }),
+        const chain: Record<string, unknown> = {
+          insert: () => {
+            calls.usedDirectInsert++;
+            return {
+              select: () => ({
+                single: () =>
+                  Promise.resolve({ data: { id: 'orphan' }, error: null }),
+              }),
+            };
+          },
+          update: (row: Record<string, unknown>) => {
+            if (table === 'broadcasts') calls.broadcastUpdates.push(row);
+            return chain;
+          },
+          eq: () => chain,
+          then: (resolve: (r: { data: null; error: null }) => unknown) =>
+            resolve({ data: null, error: null }),
         };
+        return chain;
       }
       throw new Error(`unexpected table: ${table}`);
     },
@@ -291,5 +301,22 @@ describe('finalizeBroadcastStatus', () => {
       'b-1',
     );
     expect(writes.update?.status).toBe('sent');
+  });
+
+  it('uses the selected whatsappConfigId and stamps it onto the broadcast row', async () => {
+    const { db, calls } = makeDb(
+      { data: [{ broadcast_id: 'b-2', recipient_id: 'r-1', contact_id: 'c1' }], error: null },
+      [
+        { id: 'cfg-1', phone_number_id: 'pn-1', waba_id: 'waba-1', access_token: 'enc-1', is_default: true },
+        { id: 'cfg-2', phone_number_id: 'pn-2', waba_id: 'waba-2', access_token: 'enc-2', is_default: false },
+      ],
+    );
+    const plan = await createBroadcast(db, 'acc', 'user', {
+      templateName: 'promo',
+      whatsappConfigId: 'cfg-2',
+      recipients: [{ to: '+14155550123' }],
+    });
+    expect(plan.phoneNumberId).toBe('pn-2');
+    expect(calls.broadcastUpdates).toContainEqual({ whatsapp_config_id: 'cfg-2' });
   });
 });

@@ -53,7 +53,13 @@ import type {
   MessageTemplate,
   TemplateButton,
   TemplateSampleValues,
+  WhatsAppAccountSummary,
 } from '@/types';
+import {
+  WHATSAPP_ACCOUNT_SUMMARY_SELECT,
+  formatWhatsAppAccountLabel,
+  sortWhatsAppConfigs,
+} from '@/lib/whatsapp/config-lookup';
 import { templateStatusConfig } from '@/lib/template-status';
 import {
   extractVariableIndices,
@@ -141,6 +147,9 @@ export function TemplateManager() {
 
   const [loading, setLoading] = useState(true);
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
+  const [whatsappAccounts, setWhatsappAccounts] = useState<WhatsAppAccountSummary[]>([]);
+  const [filterAccountId, setFilterAccountId] = useState<string>('all');
+  const [submitConfigId, setSubmitConfigId] = useState<string>('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -198,6 +207,17 @@ export function TemplateManager() {
       return;
     }
     fetchTemplates(accountId);
+    void (async () => {
+      const { data } = await supabase
+        .from('whatsapp_config')
+        .select(WHATSAPP_ACCOUNT_SUMMARY_SELECT)
+        .eq('account_id', accountId);
+      const sorted = sortWhatsAppConfigs(
+        (data ?? []) as (WhatsAppAccountSummary & { created_at?: string })[],
+      );
+      setWhatsappAccounts(sorted);
+      setSubmitConfigId((prev) => prev || sorted[0]?.id || '');
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authLoading, user?.id, accountId]);
 
@@ -238,6 +258,9 @@ export function TemplateManager() {
       buttons: form.buttons.length > 0 ? form.buttons : undefined,
       sample_values:
         Object.keys(sample_values).length > 0 ? sample_values : undefined,
+      ...(editingId === null && submitConfigId
+        ? { whatsapp_config_id: submitConfigId }
+        : {}),
     };
   }
 
@@ -262,6 +285,11 @@ export function TemplateManager() {
   function openCreate() {
     setEditingId(null);
     setForm(emptyForm);
+    setSubmitConfigId(
+      filterAccountId !== 'all'
+        ? filterAccountId
+        : whatsappAccounts[0]?.id || '',
+    );
     setDialogOpen(true);
   }
 
@@ -313,7 +341,15 @@ export function TemplateManager() {
     if (!user) return;
     setSyncing(true);
     try {
-      const res = await fetch('/api/whatsapp/templates/sync', { method: 'POST' });
+      const res = await fetch('/api/whatsapp/templates/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          filterAccountId !== 'all'
+            ? { whatsapp_config_id: filterAccountId }
+            : {},
+        ),
+      });
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data?.error || t('syncFailedHttp', { status: res.status }));
@@ -455,6 +491,27 @@ export function TemplateManager() {
     }));
   }
 
+  const hasMultipleAccounts = whatsappAccounts.length > 1;
+  const accountLabelsByWaba = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const acc of whatsappAccounts) {
+      if (!acc.waba_id) continue;
+      const list = map.get(acc.waba_id) ?? [];
+      list.push(formatWhatsAppAccountLabel(acc));
+      map.set(acc.waba_id, list);
+    }
+    return map;
+  }, [whatsappAccounts]);
+
+  const visibleTemplates = useMemo(() => {
+    if (filterAccountId === 'all') return templates;
+    const selectedAcc = whatsappAccounts.find((a) => a.id === filterAccountId);
+    if (!selectedAcc?.waba_id) return templates;
+    return templates.filter(
+      (tmpl) => tmpl.waba_id === selectedAcc.waba_id || !tmpl.waba_id,
+    );
+  }, [templates, filterAccountId, whatsappAccounts]);
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-12">
@@ -525,12 +582,40 @@ export function TemplateManager() {
         title={t('title')}
         description={t('description')}
         action={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {hasMultipleAccounts && (
+              <Select
+                value={filterAccountId}
+                onValueChange={(val) => setFilterAccountId(val || 'all')}
+              >
+                <SelectTrigger className="w-48 bg-muted border-border text-foreground h-9">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="bg-popover border-border">
+                  <SelectItem value="all" className="text-popover-foreground">
+                    {t('allAccounts')}
+                  </SelectItem>
+                  {whatsappAccounts.map((acc) => (
+                    <SelectItem
+                      key={acc.id}
+                      value={acc.id}
+                      className="text-popover-foreground"
+                    >
+                      {formatWhatsAppAccountLabel(acc)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
             <Button
               variant="outline"
               onClick={handleSyncFromMeta}
               disabled={syncing}
-              title={t('syncTitle')}
+              title={
+                hasMultipleAccounts && filterAccountId === 'all'
+                  ? t('syncAllTitle')
+                  : t('syncTitle')
+              }
             >
               <RefreshCw className={`size-4 ${syncing ? 'animate-spin' : ''}`} />
               {syncing ? t('syncing') : t('syncFromMeta')}
@@ -543,7 +628,7 @@ export function TemplateManager() {
         }
       />
 
-      {templates.length === 0 ? (
+      {visibleTemplates.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12 text-center">
             <p className="text-muted-foreground text-sm">{t('noTemplates')}</p>
@@ -554,9 +639,12 @@ export function TemplateManager() {
         </Card>
       ) : (
         <div className="grid gap-3 xl:grid-cols-2">
-          {templates.map((template) => {
+          {visibleTemplates.map((template) => {
             const statusKey = template.status || 'DRAFT';
             const status = templateStatusConfig[statusKey];
+            const wabaLabels = template.waba_id
+              ? accountLabelsByWaba.get(template.waba_id)
+              : undefined;
             return (
               <Card key={template.id}>
                 <CardContent className="flex items-start justify-between pt-4">
@@ -571,6 +659,11 @@ export function TemplateManager() {
                       <Badge className={`text-xs border ${status.classes}`}>
                         {status.label}
                       </Badge>
+                      {hasMultipleAccounts && wabaLabels && wabaLabels.length > 0 && (
+                        <Badge variant="outline" className="text-[10px]">
+                          {wabaLabels.join(', ')}
+                        </Badge>
+                      )}
                       {template.language && (
                         <span className="text-xs text-muted-foreground uppercase">
                           {template.language}
@@ -696,6 +789,31 @@ export function TemplateManager() {
           )}
 
           <div className="space-y-4 py-2">
+            {editingId === null && hasMultipleAccounts && (
+              <div className="space-y-2">
+                <Label className="text-muted-foreground">{t('whatsappAccount')}</Label>
+                <Select
+                  value={submitConfigId}
+                  onValueChange={(val) => setSubmitConfigId(val || '')}
+                >
+                  <SelectTrigger className="w-full bg-muted border-border text-foreground">
+                    <SelectValue placeholder={t('whatsappAccountPlaceholder')} />
+                  </SelectTrigger>
+                  <SelectContent className="bg-popover border-border">
+                    {whatsappAccounts.map((acc) => (
+                      <SelectItem
+                        key={acc.id}
+                        value={acc.id}
+                        className="text-popover-foreground focus:bg-muted focus:text-popover-foreground"
+                      >
+                        {formatWhatsAppAccountLabel(acc)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
             <div className="space-y-2">
               <Label className="text-muted-foreground">{t('templateName')}</Label>
               <Input

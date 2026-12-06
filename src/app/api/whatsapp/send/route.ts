@@ -12,6 +12,7 @@ import {
   SendMessageError,
 } from '@/lib/whatsapp/send-message'
 import { isUniqueViolation } from '@/lib/contacts/dedupe'
+import { resolveWhatsAppConfig } from '@/lib/whatsapp/config-lookup'
 import { getT } from '@/lib/i18n/translate'
 
 const t = getT('Api')
@@ -52,6 +53,7 @@ export async function POST(request: Request) {
       // yet (Contact detail → Send template) — we find-or-create one below.
       conversation_id: conversationIdInput,
       contact_id,
+      whatsapp_config_id,
       message_type,
       content_text,
       media_url,
@@ -130,11 +132,32 @@ export async function POST(request: Request) {
         )
       }
 
+      const requestedConfigId =
+        typeof whatsapp_config_id === 'string' && whatsapp_config_id.trim()
+          ? whatsapp_config_id.trim()
+          : null
+
+      const { config } = await resolveWhatsAppConfig<{
+        id?: string
+        phone_number_id: string
+      }>(supabase, accountId, {
+        configId: requestedConfigId,
+        strict: Boolean(requestedConfigId),
+      })
+
+      if (!config) {
+        return NextResponse.json(
+          { error: t('common.whatsappNotConfigured') },
+          { status: 400 }
+        )
+      }
+
       const resolved = await findOrCreateConversation(
         supabase,
         accountId,
         userId,
-        contact_id
+        contact_id,
+        config.id ?? null,
       )
       if (!resolved) {
         return NextResponse.json(
@@ -174,6 +197,7 @@ export async function POST(request: Request) {
 
       return NextResponse.json({
         success: true,
+        conversation_id: conversationId,
         message_id: result.messageId,
         whatsapp_message_id: result.whatsappMessageId,
       })
@@ -208,15 +232,20 @@ async function findOrCreateConversation(
   accountId: string,
   userId: string,
   contactId: string,
+  whatsappConfigId: string | null,
 ): Promise<string | null> {
   const findExisting = async () => {
-    const { data } = await supabase
+    let q = supabase
       .from('conversations')
       .select('id')
       .eq('account_id', accountId)
       .eq('contact_id', contactId)
-      .maybeSingle()
-    return data?.id ?? null
+    if (whatsappConfigId) {
+      q = q.eq('whatsapp_config_id', whatsappConfigId)
+    }
+    const { data } = await q.order('created_at', { ascending: true }).limit(1)
+    if (Array.isArray(data)) return data[0]?.id ?? null
+    return (data as { id?: string } | null)?.id ?? null
   }
 
   const existingId = await findExisting()
@@ -228,6 +257,7 @@ async function findOrCreateConversation(
       account_id: accountId,
       user_id: userId,
       contact_id: contactId,
+      ...(whatsappConfigId ? { whatsapp_config_id: whatsappConfigId } : {}),
     })
     .select('id')
     .single()

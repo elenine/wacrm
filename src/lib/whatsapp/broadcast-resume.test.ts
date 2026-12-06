@@ -130,6 +130,7 @@ interface PlanFixture {
   recipients?: Record<string, unknown>[];
   recipientCount?: number;
   config?: Record<string, unknown> | null;
+  configs?: Record<string, unknown>[];
   templates?: Record<string, unknown>[];
 }
 
@@ -177,6 +178,10 @@ function planDb(fx: PlanFixture, writes: PlanWrites = {}): SupabaseClient {
         then: (
           resolve: (r: { data: unknown[]; count?: number; error: null }) => unknown,
         ) => {
+          if (table === 'whatsapp_config') {
+            const list = fx.configs ?? (fx.config ? [fx.config] : []);
+            return resolve({ data: list, error: null });
+          }
           if (table === 'broadcast_recipients') {
             const all = fx.recipients ?? [];
             return resolve({
@@ -202,7 +207,7 @@ const BROADCAST = {
   template_language: 'en_US',
 };
 
-const CONFIG = { phone_number_id: 'pn-1', access_token: 'tok' };
+const CONFIG = { id: 'cfg-1', phone_number_id: 'pn-1', waba_id: 'waba-1', access_token: 'tok', is_default: true };
 
 function recipient(
   id: string,
@@ -513,5 +518,23 @@ describe('planBroadcastResume', () => {
       'pending',
     );
     expect(plan.templateRow?.language).toBe('en');
+  });
+
+  it('uses the broadcast whatsapp_config_id instead of the workspace default when resuming', async () => {
+    const { plan } = await planBroadcastResume(
+      planDb({
+        broadcast: { ...BROADCAST, whatsapp_config_id: 'cfg-2' },
+        configs: [
+          { id: 'cfg-1', phone_number_id: 'pn-1', waba_id: 'waba-1', access_token: 'tok-1', is_default: true },
+          { id: 'cfg-2', phone_number_id: 'pn-2', waba_id: 'waba-2', access_token: 'tok-2', is_default: false },
+        ],
+        recipients: [recipient('r1', '+15551234567')],
+      }),
+      'acct-1',
+      'bc-1',
+      'pending',
+    );
+    expect(plan.phoneNumberId).toBe('pn-2');
+    expect(plan.accessToken).toBe('decrypted:tok-2');
   });
 });

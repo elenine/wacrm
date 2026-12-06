@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { getMediaUrl, downloadMedia } from '@/lib/whatsapp/meta-api'
 import { decrypt } from '@/lib/whatsapp/encryption'
+import { listWhatsAppConfigs } from '@/lib/whatsapp/config-lookup'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { getT } from '@/lib/i18n/translate'
 import { mediaProxyHeaders } from '@/lib/media/proxy-response-headers'
@@ -56,35 +57,70 @@ export async function GET(
       )
     }
 
-    // Fetch and decrypt WhatsApp config
-    const { data: config, error: configError } = await supabase
-      .from('whatsapp_config')
-      .select('*')
-      .eq('account_id', accountId)
-      .single()
+    const requestedConfigId = new URL(request.url).searchParams.get('config_id')
 
-    if (configError || !config) {
+    const { configs, error: configError } = await listWhatsAppConfigs<{
+      id?: string
+      phone_number_id: string
+      access_token: string
+      is_default?: boolean
+      created_at?: string
+    }>(supabase, accountId)
+
+    if (configError || configs.length === 0) {
       return NextResponse.json(
         { error: t('common.whatsappNotConfigured') },
         { status: 400 }
       )
     }
 
-    const accessToken = decrypt(config.access_token)
+    // Order candidate configs: explicit ?config_id= first, else matching message's
+    // conversation channel if multiple configs exist, then workspace default + rest.
+    let preferredConfigId = requestedConfigId
+    if (!preferredConfigId && configs.length > 1) {
+      const { data: msgRows } = await supabase
+        .from('messages')
+        .select('conversation:conversations!inner(account_id, whatsapp_config_id)')
+        .eq('media_url', `/api/whatsapp/media/${mediaId}`)
+        .eq('conversation.account_id', accountId)
+        .limit(1)
+      const firstMsg = Array.isArray(msgRows) ? msgRows[0] : null
+      const conv = firstMsg?.conversation
+        ? Array.isArray(firstMsg.conversation)
+          ? firstMsg.conversation[0]
+          : firstMsg.conversation
+        : null
+      preferredConfigId =
+        (conv as { whatsapp_config_id?: string | null } | null)?.whatsapp_config_id ?? null
+    }
 
-    // Get the download URL from Meta
-    const mediaInfo = await getMediaUrl({ mediaId, accessToken })
+    const candidates = preferredConfigId
+      ? [
+          ...configs.filter((c) => c.id === preferredConfigId),
+          ...configs.filter((c) => c.id !== preferredConfigId),
+        ]
+      : configs
 
-    // Download the binary data
-    const { buffer, contentType } = await downloadMedia({
-      downloadUrl: mediaInfo.url,
-      accessToken,
-    })
+    let lastError: unknown = null
+    for (const candidate of candidates) {
+      try {
+        const accessToken = decrypt(candidate.access_token)
+        const mediaInfo = await getMediaUrl({ mediaId, accessToken })
+        const { buffer, contentType } = await downloadMedia({
+          downloadUrl: mediaInfo.url,
+          accessToken,
+        })
 
-    return new Response(new Uint8Array(buffer), {
-      status: 200,
-      headers: mediaProxyHeaders(mediaId, contentType || mediaInfo.mimeType),
-    })
+        return new Response(new Uint8Array(buffer), {
+          status: 200,
+          headers: mediaProxyHeaders(mediaId, contentType || mediaInfo.mimeType),
+        })
+      } catch (err) {
+        lastError = err
+      }
+    }
+
+    throw lastError ?? new Error(t('media.fetchFailed'))
   } catch (error) {
     console.error('Error in WhatsApp media GET:', error)
     return NextResponse.json(

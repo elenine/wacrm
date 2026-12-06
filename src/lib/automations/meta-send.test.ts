@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const state = vi.hoisted(() => ({
   templateRows: [] as unknown[],
   insertedMessage: null as Record<string, unknown> | null,
+  conversationConfigId: null as string | null,
+  configs: [{ id: 'cfg-1', phone_number_id: 'pn-1', waba_id: 'waba-1', access_token: 'token', is_default: true }] as Record<string, unknown>[],
 }))
 
 vi.mock('@/lib/whatsapp/encryption', () => ({
@@ -24,18 +26,25 @@ vi.mock('./admin-client', () => ({
           if (table === 'contacts') {
             return { data: { id: 'ct-1', phone: '15551234567', wa_user_id: null }, error: null }
           }
-          if (table === 'conversations') return { data: { id: 'cv-1' }, error: null }
+          if (table === 'conversations') {
+            return { data: { id: 'cv-1', whatsapp_config_id: state.conversationConfigId }, error: null }
+          }
           return { data: null, error: null }
         },
         single: async () => {
           if (table === 'whatsapp_config') {
-            return { data: { phone_number_id: 'pn-1', access_token: 'token' }, error: null }
+            return { data: state.configs[0] ?? null, error: null }
           }
           return { data: null, error: null }
         },
         then: (resolve: (r: { data: unknown; error: null }) => unknown) =>
           resolve({
-            data: table === 'message_templates' ? state.templateRows : null,
+            data:
+              table === 'message_templates'
+                ? state.templateRows
+                : table === 'whatsapp_config'
+                  ? state.configs
+                  : null,
             error: null,
           }),
       }
@@ -92,6 +101,9 @@ const BODY_COMPONENT = {
 beforeEach(() => {
   state.templateRows = []
   state.insertedMessage = null
+  state.conversationConfigId = null
+  state.configs = [{ id: 'cfg-1', phone_number_id: 'pn-1', waba_id: 'waba-1', access_token: 'token', is_default: true }]
+  fetchMock.mockClear()
   vi.stubGlobal('fetch', fetchMock)
 })
 
@@ -189,5 +201,22 @@ describe('engineSendTemplate — templates without a header keep their payload',
       language: { code: 'en_US' },
       components: [BODY_COMPONENT],
     })
+  })
+
+  it('sends via the conversation whatsapp_config_id when multiple numbers exist', async () => {
+    state.conversationConfigId = 'cfg-2'
+    state.configs = [
+      { id: 'cfg-1', phone_number_id: 'pn-1', waba_id: 'waba-1', access_token: 'tok-1', is_default: true },
+      { id: 'cfg-2', phone_number_id: 'pn-2', waba_id: 'waba-2', access_token: 'tok-2', is_default: false },
+    ]
+
+    await engineSendTemplate(SEND_ARGS)
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/pn-2/messages'),
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer tok-2' }),
+      }),
+    )
   })
 })

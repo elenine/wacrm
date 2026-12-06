@@ -348,7 +348,10 @@
       "clearAll": "Clear all",
       "noConversations": "No conversations found",
       "noMessagesYet": "No messages yet",
-      "unknown": "Unknown"
+      "unknown": "Unknown",
+      "allChannels": "All Channels",
+      "channel": "Channel",
+      "newChat": "New Chat"
     },
     "messageThread": {
       "backToConversations": "Back to conversations",
@@ -386,7 +389,8 @@
       "assigneeNoLongerMember": "That teammate is no longer a member of this account",
       "networkError": "network error",
       "documentFallback": "Document",
-      "you": "You"
+      "you": "You",
+      "viaChannel": "via {channel}"
     },
     "sessionTimer": {
       "expired": "Expired",
@@ -509,7 +513,8 @@
       "send": "Send template",
       "headerVarLabel": "Header {var}",
       "bodyVarLabel": "Body {var}",
-      "urlButtonVarLabel": "URL button \"{text}\" — value for {var}"
+      "urlButtonVarLabel": "URL button \"{text}\" — value for {var}",
+      "sendFromAccount": "Send from WhatsApp Account"
     },
     "sidebar": {
       "contactInfo": "Contact info",
@@ -523,7 +528,11 @@
       "removeTag": "Remove {tag}",
       "tagUpdateFailed": "Could not update contact tags.",
       "noDeals": "No deals",
-      "addNotePlaceholder": "Add a note..."
+      "addNotePlaceholder": "Add a note...",
+      "language": "Language",
+      "languageNotSet": "Not chosen yet",
+      "languageUpdated": "Language set to {language}",
+      "languageUpdateFailed": "Could not update the contact language."
     },
     "aiBanner": {
       "pausedTitle": "AI assistant is paused here",
@@ -534,6 +543,24 @@
       "resumed": "AI resumed.",
       "updateError": "Couldn’t update the AI assistant.",
       "networkError": "Couldn’t reach the server."
+    },
+    "newChat": {
+      "title": "New WhatsApp Chat",
+      "description": "Pick a contact and WhatsApp account to open or start a conversation.",
+      "contact": "Contact",
+      "searchContact": "Search contacts by name or phone...",
+      "noContacts": "No addressable contacts found.",
+      "whatsappAccount": "Send from WhatsApp Account",
+      "existingThreadHint": "A conversation already exists on this WhatsApp number.",
+      "openConversation": "Open Conversation",
+      "chooseTemplate": "Choose an Approved Template",
+      "noTemplatesForAccount": "No approved templates found for this WhatsApp account.",
+      "sendAndOpen": "Send & Open Chat",
+      "sending": "Sending...",
+      "sentSuccess": "Template sent and conversation opened.",
+      "sendFailed": "Failed to send template: {reason}",
+      "unknownError": "Unknown error",
+      "cancel": "Cancel"
     }
   },
   "Contacts": {
@@ -988,7 +1015,9 @@
         "subtitle": "Select an approved message template for your broadcast.",
         "noTemplates": "No templates available.",
         "createFirst": "Create a template in Settings first.",
-        "errorLoad": "Failed to load templates"
+        "errorLoad": "Failed to load templates",
+        "sendFromAccount": "Send from WhatsApp Account",
+        "sendFromAccountHint": "Only approved templates for the selected WhatsApp Business Account are shown."
       },
       "selectAudience": {
         "title": "Select Audience",
@@ -1089,7 +1118,8 @@
         "estimatedReach": "Estimated Reach",
         "language": "Language",
         "confirmTitle": "Confirm Broadcast",
-        "confirmDesc": "You are about to send this broadcast to <b>{count, number}</b> {count, plural, =1 {contact} other {contacts}} using the <b>{template}</b> template. This action cannot be undone."
+        "confirmDesc": "You are about to send this broadcast to <b>{count, number}</b> {count, plural, =1 {contact} other {contacts}} using the <b>{template}</b> template. This action cannot be undone.",
+        "whatsappAccount": "WhatsApp Account"
       }
     },
     "sending": {
@@ -1625,7 +1655,8 @@
       "fieldsCount": "{count} custom {count, plural, =1 {field} other {fields}}",
       "appearance": "{mode} mode · {theme} accent",
       "yourAccount": "Your account",
-      "loading": "Loading…"
+      "loading": "Loading…",
+      "connectedCount": "{count} connected"
     },
     "members": {
       "title": "Team members",
@@ -1845,7 +1876,11 @@
         "Marketing": "Marketing",
         "Utility": "Utility",
         "Authentication": "Authentication"
-      }
+      },
+      "allAccounts": "All WhatsApp Accounts",
+      "whatsappAccount": "WhatsApp Account",
+      "whatsappAccountPlaceholder": "Select WhatsApp account",
+      "syncAllTitle": "Sync templates from all connected WhatsApp Business Accounts"
     },
     "roles": {
       "admin": "Admin",
@@ -1902,6 +1937,11 @@
       "mirrorInboundDesc": "Save a copy of every photo, video, voice note and document customers send. Uses your Supabase storage; files over 16 MB are skipped.",
       "mirrorInboundOffWarning": "New attachments will stop being copied and will become unavailable about 30 days after they arrive.",
       "mirrorInboundSaveFailed": "Could not update the attachment setting.",
+      "languageTitle": "Customer Language",
+      "languageDesc": "Let customers choose English, Sinhala or Tamil. The AI assistant replies in the language they pick.",
+      "languagePicker": "Ask new customers for their language",
+      "languagePickerDesc": "Replies to a customer's first message with English / සිංහල / தமிழ் buttons. Their question is answered after they choose. Customers can type \"language\" anytime to change it.",
+      "languagePickerSaveFailed": "Could not update the language picker setting.",
       "loadFailed": "Failed to load WhatsApp configuration",
       "phoneNumberIdRequired": "Phone Number ID is required",
       "accessTokenRequired": "Access Token is required for initial setup",
@@ -1960,7 +2000,24 @@
       "phoneNumberIdNotNumeric": "Phone Number ID must contain only digits. Copy the numeric id from Meta → WhatsApp → API Setup, not the phone number itself.",
       "wabaIdNotNumeric": "WhatsApp Business Account ID must contain only digits. Copy it from Meta → WhatsApp → API Setup.",
       "wabaSubscribed": "The WhatsApp Business Account is subscribed to this app — inbound webhooks can be delivered.",
-      "wabaNotSubscribed": "The WhatsApp Business Account is not subscribed to this app, so Meta will not deliver inbound webhooks. Re-enter the access token and save again to subscribe it."
+      "wabaNotSubscribed": "The WhatsApp Business Account is not subscribed to this app, so Meta will not deliver inbound webhooks. Re-enter the access token and save again to subscribe it.",
+      "accountsTitle": "Connected WhatsApp Accounts",
+      "addAccount": "Add WhatsApp Account",
+      "addingNewAccount": "Adding a new WhatsApp account to this workspace.",
+      "defaultBadge": "Default",
+      "setAsDefault": "Set as Default",
+      "settingDefault": "Setting...",
+      "setDefaultSuccess": "Default WhatsApp account updated.",
+      "setDefaultFailed": "Failed to set default WhatsApp account.",
+      "accountLabel": "Account Label",
+      "accountLabelPlaceholder": "e.g., Sales, Support, EU Store",
+      "saveLabel": "Save Label",
+      "labelSaved": "Account label saved.",
+      "labelSaveFailed": "Failed to save account label.",
+      "removeAccount": "Remove Account",
+      "removeAccountConfirm": "Remove this WhatsApp account from the workspace? Existing conversations will stay in the inbox.",
+      "removeAccountDone": "WhatsApp account removed.",
+      "cancelNew": "Cancel"
     },
     "sections": {
       "overview": "Overview",
@@ -2936,7 +2993,10 @@
       "phoneCheckFailed": "Phone metadata check failed: {message}",
       "wabaNoApps": "WABA has no subscribed apps. Re-save the configuration to subscribe.",
       "wabaCheckFailed": "WABA subscription check failed: {message}",
-      "noWabaId": "No WABA ID on file — webhooks can't be wired without it. Add it in the form and re-save."
+      "noWabaId": "No WABA ID on file — webhooks can't be wired without it. Add it in the form and re-save.",
+      "numberAlreadyAdded": "This Phone Number ID is already connected in this workspace.",
+      "idRequiredToDelete": "Specify which WhatsApp account id to delete when multiple accounts are connected.",
+      "configNotFound": "WhatsApp account configuration not found."
     },
     "media": {
       "idRequired": "Media ID is required",

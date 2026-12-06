@@ -27,6 +27,7 @@ import {
   phoneNumberBelongsToWaba,
 } from '@/lib/whatsapp/waba-pairing'
 import { encrypt, decrypt } from '@/lib/whatsapp/encryption'
+import { listWhatsAppConfigs, resolveWhatsAppConfig } from '@/lib/whatsapp/config-lookup'
 import { resolveVerifyTokenForSave } from '@/lib/whatsapp/verify-token'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { getT } from '@/lib/i18n/translate'
@@ -106,7 +107,7 @@ function metaFailure(err: unknown, step: MetaConnectStep, ctx: MetaErrorContext)
  *   { connected: false, reason: 'meta_api_error',   message: '...',
  *     meta: { code, subcode, fbtrace_id, step, field, message } }
  */
-export async function GET() {
+export async function GET(request?: Request) {
   try {
     const supabase = await createClient()
 
@@ -131,11 +132,28 @@ export async function GET() {
       )
     }
 
-    const { data: config, error: configError } = await supabase
-      .from('whatsapp_config')
-      .select('phone_number_id, waba_id, access_token, status')
-      .eq('account_id', accountId)
-      .maybeSingle()
+    const requestedId = request ? new URL(request.url).searchParams.get('id') : null
+
+    const { config, configs, error: configError } = await resolveWhatsAppConfig<{
+      id: string
+      phone_number_id: string
+      waba_id: string | null
+      access_token: string
+      status: string
+      label?: string | null
+      display_phone_number?: string | null
+      verified_name?: string | null
+      is_default?: boolean
+      created_at?: string
+    }>(supabase, accountId, {
+      configId: requestedId,
+      strict: Boolean(requestedId),
+      select:
+        'id, phone_number_id, waba_id, access_token, status, label, display_phone_number, verified_name, is_default, created_at',
+    })
+
+    const accountsCount = configs.length
+    const connectedCount = configs.filter((c) => c.status === 'connected').length
 
     if (configError) {
       console.error('Error fetching whatsapp_config:', configError)
@@ -151,6 +169,8 @@ export async function GET() {
           connected: false,
           reason: 'no_config',
           message: t('whatsappConfig.noConfig'),
+          accounts_count: accountsCount,
+          connected_count: connectedCount,
         },
         { status: 200 }
       )
@@ -230,10 +250,41 @@ export async function GET() {
       }
     }
 
+    // Best-effort backfill of cached display metadata for rows created
+    // before migration 062.
+    if (
+      config.id &&
+      phoneInfo &&
+      (!config.display_phone_number || !config.verified_name)
+    ) {
+      try {
+        const adminTable = supabaseAdmin().from('whatsapp_config')
+        if (typeof adminTable?.update === 'function') {
+          void adminTable
+            .update({
+              display_phone_number:
+                config.display_phone_number ?? phoneInfo.display_phone_number ?? null,
+              verified_name: config.verified_name ?? phoneInfo.verified_name ?? null,
+            })
+            .eq('id', config.id)
+            .then(({ error }: { error?: { message?: string } | null }) => {
+              if (error) {
+                console.warn('[whatsapp/config GET] metadata backfill failed:', error.message)
+              }
+            })
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+
     return NextResponse.json({
+      id: config.id,
       connected: true,
       phone_info: phoneInfo,
       waba_subscription: wabaSubscription,
+      accounts_count: accountsCount,
+      connected_count: connectedCount,
     })
   } catch (error) {
     console.error('Error in WhatsApp config GET:', error)
@@ -263,7 +314,28 @@ export async function POST(request: Request) {
     if (!limit.success) return rateLimitResponse(limit)
 
     const body = await request.json()
-    const { phone_number_id, waba_id, access_token, verify_token, pin } = body
+    const {
+      id: requestedConfigId,
+      create_new: createNew,
+      label,
+      is_default: isDefault,
+      phone_number_id,
+      waba_id,
+      access_token,
+      verify_token,
+      pin,
+    } = body
+
+    if (
+      requestedConfigId !== undefined &&
+      requestedConfigId !== null &&
+      (typeof requestedConfigId !== 'string' || !requestedConfigId.trim())
+    ) {
+      return NextResponse.json(
+        { error: t('whatsappConfig.configNotFound') },
+        { status: 400 }
+      )
+    }
 
     if (!access_token || !phone_number_id) {
       return NextResponse.json(
@@ -307,13 +379,52 @@ export async function POST(request: Request) {
       }
     }
 
+    // Look up existing workspace configs so we know whether this request
+    // updates an existing row or adds an additional WhatsApp number.
+    const { configs: workspaceConfigs } = await listWhatsAppConfigs<{
+      id: string
+      registered_at: string | null
+      phone_number_id: string
+      verify_token: string | null
+      is_default?: boolean
+      created_at?: string
+    }>(
+      supabase,
+      accountId,
+      'id, registered_at, phone_number_id, verify_token, is_default, created_at',
+    )
+
+    let existing: (typeof workspaceConfigs)[number] | null = null
+    if (typeof requestedConfigId === 'string' && requestedConfigId.trim()) {
+      existing = workspaceConfigs.find((c) => c.id === requestedConfigId.trim()) ?? null
+      if (!existing) {
+        return NextResponse.json(
+          { error: t('whatsappConfig.configNotFound') },
+          { status: 404 }
+        )
+      }
+    } else if (createNew !== true) {
+      existing =
+        workspaceConfigs.find((c) => c.phone_number_id === phone_number_id) ??
+        (workspaceConfigs.length === 1 ? workspaceConfigs[0] : null)
+    }
+
+    // Reject if the same workspace already has another row with this phone_number_id.
+    if (
+      workspaceConfigs.some(
+        (c) => c.phone_number_id === phone_number_id && c.id !== existing?.id,
+      )
+    ) {
+      return NextResponse.json(
+        { error: t('whatsappConfig.numberAlreadyAdded') },
+        { status: 409 }
+      )
+    }
+
     // Reject if another account has already claimed this phone_number_id.
     // wacrm is single-tenant-per-WhatsApp-number — letting two accounts
-    // bind the same number causes the webhook's `.single()` lookup to
-    // throw PGRST116 ("multiple rows"), silently dropping every
-    // inbound message. See issue #136. Post-multi-user we key on
-    // account_id (not user_id) since teammates inside the same account
-    // all share one config; the conflict is between accounts.
+    // bind the same number causes the webhook's lookup to see multiple
+    // accounts, silently dropping every inbound message. See issue #136.
     const { data: claimed, error: claimedError } = await supabaseAdmin()
       .from('whatsapp_config')
       .select('account_id')
@@ -383,18 +494,6 @@ export async function POST(request: Request) {
       }
     }
 
-    // Look up any pre-existing row for this account. Two reasons: we need
-    // to know whether this number is already registered with Meta (so we
-    // can skip /register when the user didn't provide a PIN this time
-    // around), and we need the stored verify_token — the settings form
-    // never shows it, so a save that leaves the field blank must keep it
-    // rather than null it out.
-    const { data: existing } = await supabase
-      .from('whatsapp_config')
-      .select('id, registered_at, phone_number_id, verify_token')
-      .eq('account_id', accountId)
-      .maybeSingle()
-
     // Encrypt sensitive tokens before storing
     let encryptedAccessToken: string
     let encryptedVerifyToken: string | null
@@ -427,7 +526,8 @@ export async function POST(request: Request) {
     // when the same number is already registered and no PIN was
     // supplied — re-registering an already-active number with a
     // stale PIN would actually fail and undo the active subscription.
-    let registeredAt: string | null = sameNumber ? existing.registered_at : null
+    let registeredAt: string | null =
+      sameNumber && existing ? existing.registered_at : null
     let registrationError: string | null = null
     let registrationMeta: ReturnType<typeof metaErrorPayload> | null = null
     // True when registration was deliberately skipped because no PIN
@@ -496,9 +596,19 @@ export async function POST(request: Request) {
     // Persist everything in one shot. If /register failed we still
     // store the credentials and the error so the UI can guide the
     // user through a retry.
+    const normalizedLabel =
+      label !== undefined
+        ? typeof label === 'string' && label.trim()
+          ? label.trim().slice(0, 80)
+          : null
+        : undefined
+
     const baseRow = {
       phone_number_id,
       waba_id: waba_id || null,
+      display_phone_number: phoneInfo?.display_phone_number ?? null,
+      verified_name: phoneInfo?.verified_name ?? null,
+      ...(normalizedLabel !== undefined ? { label: normalizedLabel } : {}),
       access_token: encryptedAccessToken,
       verify_token: encryptedVerifyToken,
       status: registrationError ? 'disconnected' : 'connected',
@@ -509,10 +619,13 @@ export async function POST(request: Request) {
       updated_at: new Date().toISOString(),
     }
 
+    let savedConfigId: string | null = existing?.id ?? null
+
     if (existing) {
       const { error: updateError } = await supabase
         .from('whatsapp_config')
         .update(baseRow)
+        .eq('id', existing.id)
         .eq('account_id', accountId)
 
       if (updateError) {
@@ -522,18 +635,23 @@ export async function POST(request: Request) {
           { status: 500 }
         )
       }
+
+      if (isDefault === true && !existing.is_default && typeof supabase.rpc === 'function') {
+        await supabase.rpc('set_default_whatsapp_config', { p_config_id: existing.id })
+      }
     } else {
-      // Insert with both columns: `account_id` is the tenancy key
-      // (NOT NULL post-017, UNIQUE so duplicates trip the constraint
-      // up-front), `user_id` is the audit column identifying which
-      // member of the account saved the config.
-      const { error: insertError } = await supabase
+      // Insert with both columns: `account_id` is the tenancy key,
+      // `user_id` is the audit column identifying which member saved it.
+      const { data: inserted, error: insertError } = await supabase
         .from('whatsapp_config')
         .insert({
           account_id: accountId,
           user_id: userId,
+          is_default: workspaceConfigs.length === 0,
           ...baseRow,
         })
+        .select('id')
+        .maybeSingle()
 
       if (insertError) {
         console.error('Error inserting whatsapp_config:', insertError)
@@ -541,6 +659,16 @@ export async function POST(request: Request) {
           { error: t('whatsappConfig.saveFailed') },
           { status: 500 }
         )
+      }
+
+      savedConfigId = (inserted?.id as string | undefined) ?? null
+      if (
+        isDefault === true &&
+        workspaceConfigs.length > 0 &&
+        savedConfigId &&
+        typeof supabase.rpc === 'function'
+      ) {
+        await supabase.rpc('set_default_whatsapp_config', { p_config_id: savedConfigId })
       }
     }
 
@@ -551,6 +679,7 @@ export async function POST(request: Request) {
       return NextResponse.json({
         success: false,
         saved: true,
+        config_id: savedConfigId,
         registered: false,
         registration_error: registrationError,
         error: registrationError,
@@ -562,6 +691,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       success: true,
       saved: true,
+      config_id: savedConfigId,
       registered: registeredAt != null,
       // Credentials are valid and saved, but inbound webhook
       // registration was skipped because no PIN was supplied (e.g. a
@@ -580,15 +710,133 @@ export async function POST(request: Request) {
 }
 
 /**
+ * PATCH /api/whatsapp/config
+ *
+ * Updates non-credential metadata on an existing workspace WhatsApp config
+ * (label, is_default, mirror_inbound_media, language_picker_enabled) without
+ * requiring Access Token re-entry.
+ */
+export async function PATCH(request: Request) {
+  try {
+    const { supabase, accountId, userId } = await requireRole('admin')
+
+    const limit = checkRateLimit(`whatsapp-admin:${userId}`, RATE_LIMITS.whatsappAdmin)
+    if (!limit.success) return rateLimitResponse(limit)
+
+    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null
+    const id = typeof body?.id === 'string' ? body.id.trim() : ''
+    if (!id) {
+      return NextResponse.json(
+        { error: t('whatsappConfig.configNotFound') },
+        { status: 400 }
+      )
+    }
+
+    const { config: existing } = await resolveWhatsAppConfig(supabase, accountId, {
+      configId: id,
+      strict: true,
+    })
+    if (!existing) {
+      return NextResponse.json(
+        { error: t('whatsappConfig.configNotFound') },
+        { status: 404 }
+      )
+    }
+
+    if (body?.is_default === true) {
+      const { error: rpcError } = await supabase.rpc('set_default_whatsapp_config', {
+        p_config_id: id,
+      })
+      if (rpcError) {
+        console.error('Error setting default whatsapp_config:', rpcError)
+        return NextResponse.json(
+          { error: t('whatsappConfig.updateFailed') },
+          { status: 500 }
+        )
+      }
+    }
+
+    const patch: Record<string, unknown> = {}
+    if (body && 'label' in body) {
+      patch.label =
+        typeof body.label === 'string' && body.label.trim()
+          ? body.label.trim().slice(0, 80)
+          : null
+    }
+    if (typeof body?.mirror_inbound_media === 'boolean') {
+      patch.mirror_inbound_media = body.mirror_inbound_media
+    }
+    if (typeof body?.language_picker_enabled === 'boolean') {
+      patch.language_picker_enabled = body.language_picker_enabled
+    }
+
+    if (Object.keys(patch).length > 0) {
+      const { error: updateError } = await supabase
+        .from('whatsapp_config')
+        .update({ ...patch, updated_at: new Date().toISOString() })
+        .eq('id', id)
+        .eq('account_id', accountId)
+
+      if (updateError) {
+        console.error('Error patching whatsapp_config:', updateError)
+        return NextResponse.json(
+          { error: t('whatsappConfig.updateFailed') },
+          { status: 500 }
+        )
+      }
+    }
+
+    return NextResponse.json({ success: true })
+  } catch (error) {
+    if (error instanceof UnauthorizedError || error instanceof ForbiddenError) {
+      return toErrorResponse(error)
+    }
+    console.error('Error in WhatsApp config PATCH:', error)
+    return NextResponse.json({ error: t('common.internalServerError') }, { status: 500 })
+  }
+}
+
+/**
  * DELETE /api/whatsapp/config
  *
- * Removes the authenticated user's WhatsApp configuration row.
- * Used by the "Reset Configuration" button to recover from a corrupted
- * encrypted token (mismatched ENCRYPTION_KEY across environments).
+ * Removes a workspace WhatsApp configuration row (by `?id=` when multiple
+ * exist, or the sole row when only one is present).
  */
-export async function DELETE() {
+export async function DELETE(request?: Request) {
   try {
     const { supabase, accountId } = await requireRole('admin')
+
+    const requestedId = request ? new URL(request.url).searchParams.get('id') : null
+
+    if (requestedId) {
+      const { error: deleteError } = await supabase
+        .from('whatsapp_config')
+        .delete()
+        .eq('id', requestedId)
+        .eq('account_id', accountId)
+
+      if (deleteError) {
+        console.error('Error deleting whatsapp_config:', deleteError)
+        return NextResponse.json(
+          { error: t('whatsappConfig.deleteFailed') },
+          { status: 500 }
+        )
+      }
+
+      return NextResponse.json({ success: true })
+    }
+
+    const { configs } = await listWhatsAppConfigs<{ id: string; phone_number_id: string }>(
+      supabase,
+      accountId,
+      'id, phone_number_id',
+    )
+    if (configs.length > 1) {
+      return NextResponse.json(
+        { error: t('whatsappConfig.idRequiredToDelete') },
+        { status: 400 }
+      )
+    }
 
     const { error: deleteError } = await supabase
       .from('whatsapp_config')

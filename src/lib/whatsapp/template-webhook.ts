@@ -313,7 +313,7 @@ async function createStubForUnknownTemplate(p: StubParams): Promise<void> {
 
   const { data: configs, error: configError } = await supabase
     .from('whatsapp_config')
-    .select('account_id, user_id')
+    .select('account_id, user_id, is_default, created_at')
     .eq('waba_id', wabaId)
 
   if (configError) {
@@ -323,15 +323,27 @@ async function createStubForUnknownTemplate(p: StubParams): Promise<void> {
     )
     return
   }
-  const rows = (configs ?? []) as { account_id: string; user_id: string }[]
-  if (rows.length !== 1) {
+  const rows = (configs ?? []) as {
+    account_id: string
+    user_id: string
+    is_default?: boolean
+    created_at?: string
+  }[]
+  const distinctAccountIds = new Set(rows.map((r) => r.account_id))
+  if (rows.length === 0 || distinctAccountIds.size > 1) {
     console.warn(
       `[template-webhook] ${kind} for unknown template ${where} — ${rows.length === 0 ? 'no' : rows.length} whatsapp_config rows match that WABA id; not creating a stub. Run "Sync from Meta" for the owning account.`,
     )
     return
   }
 
-  const config = rows[0]
+  const sortedRows = rows.slice().sort((a, b) => {
+    const aDef = a.is_default ? 1 : 0
+    const bDef = b.is_default ? 1 : 0
+    if (aDef !== bDef) return bDef - aDef
+    return (a.created_at ?? '').localeCompare(b.created_at ?? '')
+  })
+  const config = sortedRows[0]
   // account_id is tenancy; user_id is the NOT NULL audit FK — the
   // config owner, same convention the webhook uses for inbound writes.
   // `category` and `status` fall back to their column defaults unless
@@ -339,6 +351,7 @@ async function createStubForUnknownTemplate(p: StubParams): Promise<void> {
   const stub = {
     account_id: config.account_id,
     user_id: config.user_id,
+    waba_id: wabaId,
     meta_template_id: metaTemplateId,
     name,
     language: p.language || DEFAULT_TEMPLATE_LANGUAGE,

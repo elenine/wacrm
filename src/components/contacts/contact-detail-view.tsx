@@ -6,7 +6,11 @@ import { addContactTag, deleteContactTag } from '@/lib/contacts/tag-api';
 import { useAuth } from '@/hooks/use-auth';
 import { formatCurrency } from '@/lib/currency';
 import { toast } from 'sonner';
-import type { Contact, Tag, ContactTag, ContactNote, CustomField, ContactCustomValue, Deal, MessageTemplate } from '@/types';
+import type { Contact, Tag, ContactTag, ContactNote, CustomField, ContactCustomValue, Deal, MessageTemplate, WhatsAppAccountSummary } from '@/types';
+import {
+  WHATSAPP_ACCOUNT_SUMMARY_SELECT,
+  sortWhatsAppConfigs,
+} from '@/lib/whatsapp/config-lookup';
 import {
   TemplatePicker,
   type TemplateSendValues,
@@ -101,6 +105,11 @@ export function ContactDetailView({
   const [deals, setDeals] = useState<Deal[]>([]);
   const [loadingDeals, setLoadingDeals] = useState(false);
 
+  const [whatsappAccounts, setWhatsappAccounts] = useState<
+    WhatsAppAccountSummary[]
+  >([]);
+  const [selectedConfigId, setSelectedConfigId] = useState<string>('');
+
   const fetchContact = useCallback(async () => {
     if (!contactId) return;
     setLoading(true);
@@ -193,6 +202,28 @@ export function ContactDetailView({
       fetchDeals();
     }
   }, [open, contactId, fetchContact, fetchTags, fetchNotes, fetchCustomFields, fetchDeals]);
+
+  useEffect(() => {
+    if (!open || !accountId) return;
+    let cancelled = false;
+    void (async () => {
+      const { data } = await supabase
+        .from('whatsapp_config')
+        .select(WHATSAPP_ACCOUNT_SUMMARY_SELECT)
+        .eq('account_id', accountId);
+      if (cancelled) return;
+      const sorted = sortWhatsAppConfigs(
+        (data ?? []) as (WhatsAppAccountSummary & { created_at?: string })[],
+      );
+      setWhatsappAccounts(sorted);
+      setSelectedConfigId((prev) =>
+        prev && sorted.some((a) => a.id === prev) ? prev : sorted[0]?.id ?? '',
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, accountId, supabase]);
 
   async function copyPhone() {
     if (!contact) return;
@@ -352,6 +383,7 @@ export function ContactDetailView({
           // No conversation_id — the route find-or-creates one for this
           // contact, mirroring the inbox template-send payload otherwise.
           contact_id: contactId,
+          ...(selectedConfigId ? { whatsapp_config_id: selectedConfigId } : {}),
           message_type: 'template',
           template_name: template.name,
           template_language: template.language,
@@ -767,6 +799,9 @@ export function ContactDetailView({
       open={templatePickerOpen}
       onOpenChange={setTemplatePickerOpen}
       onSelect={handleSendTemplate}
+      whatsappAccounts={whatsappAccounts}
+      selectedConfigId={selectedConfigId}
+      onSelectConfigId={setSelectedConfigId}
     />
     </>
   );

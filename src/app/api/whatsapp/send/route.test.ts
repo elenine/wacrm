@@ -22,6 +22,16 @@ let callerRole: string = 'admin'
 // just the id, so the mock must model insert-then-select-by-id.
 let createdConversation: Record<string, unknown> | null = null
 let conversationCreatedConcurrently: Record<string, unknown> | null = null
+let whatsappConfigs: Record<string, unknown>[] = [
+  {
+    id: 'cfg-1',
+    account_id: 'acct-1',
+    phone_number_id: 'PNID-1',
+    waba_id: 'WABA-1',
+    access_token: 'enc-token',
+    is_default: true,
+  },
+]
 
 const CONTACT = {
   id: 'contact-1',
@@ -53,12 +63,7 @@ function makeSupabaseMock() {
           return { data: createdConversation ?? existingConversation, error: null }
         case 'whatsapp_config':
           return {
-            data: {
-              id: 'cfg-1',
-              account_id: 'acct-1',
-              phone_number_id: 'PNID-1',
-              access_token: 'enc-token',
-            },
+            data: whatsappConfigs[0] ?? null,
             error: null,
           }
         case 'message_templates':
@@ -122,7 +127,13 @@ function makeSupabaseMock() {
     b.single = vi.fn(terminal)
     b.maybeSingle = vi.fn(terminal)
     b.then = (resolve: (v: unknown) => unknown) =>
-      resolve(didInsert ? insertResult() : selectResult())
+      resolve(
+        !didInsert && table === 'whatsapp_config'
+          ? { data: whatsappConfigs, error: null }
+          : didInsert
+            ? insertResult()
+            : selectResult(),
+      )
     return b
   }
 
@@ -340,5 +351,37 @@ describe('POST /api/whatsapp/send — role enforcement', () => {
 
     expect(res.status).toBe(200)
     expect(sendTemplateMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('targets the specified whatsapp_config_id when opening a contact conversation', async () => {
+    callerRole = 'agent'
+    existingConversation = null
+    createdConversation = null
+    whatsappConfigs = [
+      { id: 'cfg-1', account_id: 'acct-1', phone_number_id: 'PNID-1', waba_id: 'WABA-1', access_token: 'enc-1', is_default: true },
+      { id: 'cfg-2', account_id: 'acct-1', phone_number_id: 'PNID-2', waba_id: 'WABA-2', access_token: 'enc-2', is_default: false },
+    ]
+
+    const res = await POST(
+      new Request('http://localhost/api/whatsapp/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contact_id: 'contact-1',
+          whatsapp_config_id: 'cfg-2',
+          message_type: 'template',
+          template_name: 'order_update',
+        }),
+      }),
+    )
+    const json = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(json.conversation_id).toBe('conv-new')
+    expect(conversationInserts[0]).toMatchObject({
+      account_id: 'acct-1',
+      contact_id: 'contact-1',
+      whatsapp_config_id: 'cfg-2',
+    })
   })
 })

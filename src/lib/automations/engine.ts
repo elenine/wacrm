@@ -249,12 +249,17 @@ export async function resumeAwaitingReply(input: AwaitingReplyInput): Promise<bo
       .eq('status', 'awaiting_reply')
       .gt('run_at', new Date().toISOString())
       .order('created_at', { ascending: false })
-      .limit(1)
+      .limit(10)
     if (error) {
       console.error('[automations] awaiting-reply lookup failed:', error)
       return false
     }
-    const pending = rows?.[0] as PendingRow | undefined
+    const candidates = (rows ?? []) as PendingRow[]
+    const targetConvId = input.context.conversation_id
+    const pending = targetConvId
+      ? candidates.find((r) => r.context?.conversation_id === targetConvId) ??
+        candidates.find((r) => !r.context?.conversation_id)
+      : candidates[0]
     if (!pending) return false
 
     // Claim it. Gated on the CURRENT status so two deliveries racing on
@@ -873,11 +878,16 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
         agentId = profiles?.[0]?.user_id
       }
       if (!agentId) return 'no agent resolved'
-      await db
+      let assignQuery = db
         .from('conversations')
         .update({ assigned_agent_id: agentId })
         .eq('account_id', args.automation.account_id)
-        .eq('contact_id', args.contactId)
+      if (args.context.conversation_id) {
+        assignQuery = assignQuery.eq('id', args.context.conversation_id)
+      } else {
+        assignQuery = assignQuery.eq('contact_id', args.contactId)
+      }
+      await assignQuery
       return `assigned to ${agentId}`
     }
 
@@ -988,11 +998,16 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
 
     case 'close_conversation': {
       if (!args.contactId) throw new Error(tErr('needsContact', { step: 'close_conversation' }))
-      await db
+      let closeQuery = db
         .from('conversations')
         .update({ status: 'closed', updated_at: new Date().toISOString() })
         .eq('account_id', args.automation.account_id)
-        .eq('contact_id', args.contactId)
+      if (args.context.conversation_id) {
+        closeQuery = closeQuery.eq('id', args.context.conversation_id)
+      } else {
+        closeQuery = closeQuery.eq('contact_id', args.contactId)
+      }
+      await closeQuery
       return 'conversation closed'
     }
 
@@ -1030,19 +1045,21 @@ async function resolveConversationId(args: ExecuteArgs): Promise<string> {
     return data.id as string
   }
   if (!args.contactId) throw new Error(tErr('noContactForConversation'))
-  const { data, error } = await supabaseAdmin()
+  const { data: rows, error } = await supabaseAdmin()
     .from('conversations')
     .select('id')
     .eq('account_id', args.automation.account_id)
     .eq('contact_id', args.contactId)
-    .maybeSingle()
+    .order('last_message_at', { ascending: false })
+    .limit(1)
   if (error) throw new Error(getT('LibErrors.send')('conversationLookupFailed', { message: error.message }))
-  if (!data?.id) {
+  const resolvedId = Array.isArray(rows) ? rows[0]?.id : (rows as { id?: string } | null)?.id
+  if (!resolvedId) {
     throw new Error(
       tErr(args.triggerEvent === 'tag_added' ? 'tagAddedNoConversation' : 'noConversation'),
     )
   }
-  return data.id as string
+  return resolvedId as string
 }
 
 /** Letter, digit or underscore in any script — the "inside a word" test. */

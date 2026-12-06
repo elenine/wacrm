@@ -212,17 +212,26 @@ interface CapturedWrites {
 function sendPathDb(
   templateRows: unknown[],
   captured: CapturedWrites,
-  contact: Record<string, unknown> = { id: 'ct-1', phone: '+15551234567' }
+  contact: Record<string, unknown> = { id: 'ct-1', phone: '+15551234567' },
+  options: {
+    whatsappConfigId?: string | null;
+    configs?: Record<string, unknown>[];
+  } = {},
 ): SupabaseClient {
   const conversation = {
     id: 'cv-1',
+    whatsapp_config_id: options.whatsappConfigId ?? null,
     contact,
   };
-  const config = {
-    id: 'cfg-1',
-    phone_number_id: 'pn-1',
-    access_token: 'token',
-  };
+  const configs = options.configs ?? [
+    {
+      id: 'cfg-1',
+      phone_number_id: 'pn-1',
+      waba_id: 'waba-1',
+      access_token: 'token',
+      is_default: true,
+    },
+  ];
 
   return {
     from(table: string) {
@@ -242,16 +251,21 @@ function sendPathDb(
           if (table === 'conversations') {
             return { data: conversation, error: null };
           }
-          if (table === 'whatsapp_config') return { data: config, error: null };
+          if (table === 'whatsapp_config') return { data: configs[0] ?? null, error: null };
           if (table === 'messages') {
             return { data: { id: 'msg-1' }, error: null };
           }
           return { data: null, error: null };
         },
-        // Bare-await result — only message_templates is read this way.
+        // Bare-await result — message_templates and whatsapp_config are read this way.
         then: (resolve: (r: { data: unknown[]; error: null }) => unknown) =>
           resolve({
-            data: table === 'message_templates' ? templateRows : [],
+            data:
+              table === 'message_templates'
+                ? templateRows
+                : table === 'whatsapp_config'
+                  ? configs
+                  : [],
             error: null,
           }),
       };
@@ -527,6 +541,36 @@ describe('sendMessageToConversation — statuses that beat the insert', () => {
       expect.anything(),
       'acct-1',
       'wamid.text'
+    );
+  });
+});
+
+describe('sendMessageToConversation — multi-WhatsApp channel selection', () => {
+  it('routes outbound messages through the conversation whatsapp_config_id', async () => {
+    const { sendTextMessage } = await import('@/lib/whatsapp/meta-api');
+    vi.mocked(sendTextMessage).mockClear();
+
+    const db = sendPathDb(
+      [],
+      {},
+      { id: 'ct-1', phone: '+15551234567' },
+      {
+        whatsappConfigId: 'cfg-2',
+        configs: [
+          { id: 'cfg-1', phone_number_id: 'pn-1', waba_id: 'waba-1', access_token: 'tok-1', is_default: true },
+          { id: 'cfg-2', phone_number_id: 'pn-2', waba_id: 'waba-2', access_token: 'tok-2', is_default: false },
+        ],
+      }
+    );
+
+    await sendMessageToConversation(db, 'acct-1', {
+      conversationId: 'cv-1',
+      messageType: 'text',
+      contentText: 'hello from secondary',
+    });
+
+    expect(vi.mocked(sendTextMessage)).toHaveBeenCalledWith(
+      expect.objectContaining({ phoneNumberId: 'pn-2' })
     );
   });
 });

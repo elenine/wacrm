@@ -22,6 +22,11 @@ import { readCappedBody } from '@/lib/whatsapp/webhook-body'
 import { resumeAwaitingReply, runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
 import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply'
+import {
+  applyLanguageChoice,
+  maybeSendLanguagePicker,
+} from '@/lib/language/picker'
+import { parseLanguageReplyId } from '@/lib/language/preferred-language'
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
 import {
   applyBroadcastRecipientStatus,
@@ -408,6 +413,9 @@ async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
           // Tenancy — drives every contact / conversation lookup
           // and the engines' active-row dispatch.
           config.account_id,
+          // Channel — links the conversation to the specific WhatsApp
+          // number row that received this message (migration 062).
+          config.id ?? null,
           // Audit / sender-of-record — used as the user_id on row
           // inserts that need it for NOT NULL FK compliance. Always
           // the admin who saved the WhatsApp config.
@@ -416,7 +424,10 @@ async function processWebhook(body: { entry?: WhatsAppWebhookEntry[] }) {
           // Default ON: the column is NOT NULL DEFAULT TRUE, but a row
           // read before migration 039 lands would have it undefined,
           // and losing attachments is the failure mode worth avoiding.
-          config.mirror_inbound_media !== false
+          config.mirror_inbound_media !== false,
+          // Opt-in language picker (migration 061). Off unless an admin
+          // enabled it; undefined on pre-061 rows reads as off.
+          config.language_picker_enabled === true
         )
       }
     }
@@ -596,6 +607,8 @@ async function processMessage(
   // contact / conversation / message row created downstream is
   // stamped with this so any member of the account can see it.
   accountId: string,
+  // Channel. Specific whatsapp_config.id that received this message.
+  whatsappConfigId: string | null,
   // Sender-of-record for inserts that need a NOT NULL user_id FK
   // (contacts, conversations). Always the admin who saved the
   // WhatsApp config; the choice is arbitrary post-017 but stable.
@@ -603,7 +616,10 @@ async function processMessage(
   accessToken: string,
   // Per-account opt-out for the inbound-media mirror (migration 039).
   // See parseMessageContent for what it turns off.
-  mirrorMedia: boolean
+  mirrorMedia: boolean,
+  // Per-account opt-in for the English / Sinhala / Tamil language
+  // picker (migration 061). See src/lib/language/picker.ts.
+  languagePickerEnabled = false
 ) {
   // Phone number OR business-scoped user ID — Meta sends only the
   // latter for a sender who has adopted a WhatsApp username (#519).
@@ -628,11 +644,12 @@ async function processMessage(
   if (!contactOutcome) return
   const contactRecord = contactOutcome.contact
 
-  // Find or create conversation
+  // Find or create conversation (scoped to the receiving WhatsApp number)
   const convResult = await findOrCreateConversation(
     accountId,
     configOwnerUserId,
-    contactRecord.id
+    contactRecord.id,
+    whatsappConfigId
   )
   if (!convResult) return
   const conversation = convResult.conversation
@@ -826,27 +843,34 @@ async function processMessage(
   // runner has its own try/catch and never throws. Accounts with
   // no active flows take the runner's early-exit "no_match" path
   // basically for free (one indexed SELECT for the active run).
+  //
+  // Exception: a tap on the language picker's buttons (reply id
+  // `wacrm_lang:<code>`) is ours, not a flow menu answer — it skips the
+  // runner entirely so a waiting flow can't misread it.
   // ============================================================
-  const flowResult = await dispatchInboundToFlows({
-    accountId,
-    userId: configOwnerUserId,
-    contactId: contactRecord.id,
-    conversationId: conversation.id,
-    message:
-      interactiveReplyId
-        ? {
-            kind: 'interactive_reply',
-            reply_id: interactiveReplyId,
-            reply_title: contentText ?? '',
-            meta_message_id: message.id,
-          }
-        : {
-            kind: 'text',
-            text: contentText ?? message.text?.body ?? '',
-            meta_message_id: message.id,
-          },
-    isFirstInboundMessage,
-  })
+  const languageChoice = parseLanguageReplyId(interactiveReplyId)
+  const flowResult = languageChoice
+    ? { consumed: false }
+    : await dispatchInboundToFlows({
+        accountId,
+        userId: configOwnerUserId,
+        contactId: contactRecord.id,
+        conversationId: conversation.id,
+        message:
+          interactiveReplyId
+            ? {
+                kind: 'interactive_reply',
+                reply_id: interactiveReplyId,
+                reply_title: contentText ?? '',
+                meta_message_id: message.id,
+              }
+            : {
+                kind: 'text',
+                text: contentText ?? message.text?.body ?? '',
+                meta_message_id: message.id,
+              },
+        isFirstInboundMessage,
+      })
   const flowConsumed = flowResult.consumed
 
   // Fire any automations that react to this webhook event. All dispatches
@@ -864,7 +888,7 @@ async function processMessage(
   // BEFORE the trigger dispatch so the message that parks a run can
   // never also resume it. Flows still win: only checked if no flow
   // consumed the message. Never throws.
-  const automationConsumed = flowConsumed
+  const automationConsumed = flowConsumed || languageChoice
     ? false
     : await resumeAwaitingReply({
         accountId,
@@ -875,7 +899,43 @@ async function processMessage(
           interactive_reply_id: interactiveReplyId ?? undefined,
         },
       })
-  const contentConsumed = flowConsumed || automationConsumed
+
+  // Language picker (English / Sinhala / Tamil). Treated like a Flow
+  // consuming the message, so content-level automations and the regular
+  // AI reply below stand down:
+  //   - a picker tap saves the language, then answers the customer's
+  //     held question via the AI in that language (or confirms the
+  //     choice when no AI reply goes out);
+  //   - otherwise, when enabled and nothing else consumed the message,
+  //     the picker is sent on the contact's first message (once) or
+  //     when they type "language".
+  // Both helpers own their try/catch and never throw.
+  let languageConsumed = false
+  if (languageChoice) {
+    languageConsumed = true
+    await applyLanguageChoice({
+      accountId,
+      configOwnerUserId,
+      contactId: contactRecord.id,
+      conversationId: conversation.id,
+      language: languageChoice,
+      inboundMessageId: message.id,
+    })
+  } else if (
+    languagePickerEnabled &&
+    !flowConsumed &&
+    !automationConsumed &&
+    !interactiveReplyId
+  ) {
+    languageConsumed = await maybeSendLanguagePicker({
+      accountId,
+      configOwnerUserId,
+      contactId: contactRecord.id,
+      conversationId: conversation.id,
+      inboundText,
+    })
+  }
+  const contentConsumed = flowConsumed || automationConsumed || languageConsumed
 
   const automationTriggers: (
     | 'new_contact_created'
@@ -1391,25 +1451,23 @@ async function findOrCreateConversation(
   accountId: string,
   configOwnerUserId: string,
   contactId: string,
+  whatsappConfigId: string | null,
 ) {
-  // Look for an existing conversation in this account, oldest-first.
-  //
-  // We deliberately do NOT use `.single()` here. `.single()` errors on
-  // *both* 0 rows and ≥2 rows, and the old code treated any error as
-  // "none found" and inserted a new row. So once two conversations
-  // existed for a contact (from a race — Meta retries a delivery, or a
-  // batch fans out to concurrent runs), every subsequent inbound
-  // message errored on the lookup and created yet another conversation,
-  // snowballing into a wall of duplicate chats (issue #363).
-  //
-  // Ordering oldest-first and taking one row makes the lookup resolve to
-  // the same canonical survivor the dedup migration (036) keeps, so any
-  // pre-existing duplicates converge instead of compounding.
-  const { data: existingRows, error: findError } = await supabaseAdmin()
+  // Look for an existing conversation for this (account, contact, channel),
+  // oldest-first. When whatsappConfigId is present (all post-062 configs),
+  // a customer chatting with two different workspace WhatsApp numbers gets
+  // one thread per number.
+  let findQuery = supabaseAdmin()
     .from('conversations')
     .select('*')
     .eq('account_id', accountId)
     .eq('contact_id', contactId)
+
+  if (whatsappConfigId) {
+    findQuery = findQuery.eq('whatsapp_config_id', whatsappConfigId)
+  }
+
+  const { data: existingRows, error: findError } = await findQuery
     .order('created_at', { ascending: true })
     .limit(1)
 
@@ -1430,6 +1488,7 @@ async function findOrCreateConversation(
       account_id: accountId,
       user_id: configOwnerUserId,
       contact_id: contactId,
+      ...(whatsappConfigId ? { whatsapp_config_id: whatsappConfigId } : {}),
     })
     .select()
     .single()
@@ -1437,14 +1496,18 @@ async function findOrCreateConversation(
   if (createError) {
     // Lost a race: a concurrent inbound delivery created the
     // conversation between our lookup and insert, and the unique index
-    // (migration 036) rejected the duplicate. Re-resolve the winning
+    // (migration 062) rejected the duplicate. Re-resolve the winning
     // row instead of dropping the message — mirrors findOrCreateContact.
     if (isUniqueViolation(createError)) {
-      const { data: raced } = await supabaseAdmin()
+      let racedQuery = supabaseAdmin()
         .from('conversations')
         .select('*')
         .eq('account_id', accountId)
         .eq('contact_id', contactId)
+      if (whatsappConfigId) {
+        racedQuery = racedQuery.eq('whatsapp_config_id', whatsappConfigId)
+      }
+      const { data: raced } = await racedQuery
         .order('created_at', { ascending: true })
         .limit(1)
       if (raced && raced.length > 0) {

@@ -11,6 +11,7 @@ import { logAiUsage } from '@/lib/ai/usage'
 import { supabaseAdmin } from '@/lib/ai/admin-client'
 import { AiError } from '@/lib/ai/types'
 import { getT } from '@/lib/i18n/translate'
+import { loadPreferredLanguage } from '@/lib/language/contact-language'
 
 const t = getT('Api')
 
@@ -50,7 +51,7 @@ export async function POST(request: Request) {
     // row means "not yours / not found" either way.
     const { data: conversation, error: convErr } = await supabase
       .from('conversations')
-      .select('id')
+      .select('id, contact_id')
       .eq('id', conversationId)
       .maybeSingle()
     if (convErr) {
@@ -101,10 +102,16 @@ export async function POST(request: Request) {
       latestUserMessage(messages),
     )
 
+    // Draft in the customer's chosen language when they've picked one.
+    const preferredLanguage = conversation.contact_id
+      ? await loadPreferredLanguage(supabase, accountId, conversation.contact_id)
+      : null
+
     const systemPrompt = buildSystemPrompt({
       userPrompt: config.systemPrompt,
       mode: 'draft',
       knowledge,
+      preferredLanguage,
     })
 
     const { text, usage } = await generateReply({ config, systemPrompt, messages })

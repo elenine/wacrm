@@ -9,6 +9,7 @@ import {
 } from '@/lib/whatsapp/meta-api'
 import type { InteractiveMessagePayload } from '@/lib/whatsapp/interactive'
 import { decrypt } from '@/lib/whatsapp/encryption'
+import { resolveWhatsAppConfig } from '@/lib/whatsapp/config-lookup'
 import {
   phoneVariants,
   isRecipientNotAllowedError,
@@ -44,12 +45,18 @@ const t = getT('LibErrors')
 export async function loadAccountMetaCredentials(
   db: ReturnType<typeof supabaseAdmin>,
   accountId: string,
+  whatsappConfigId?: string | null,
 ): Promise<{ phoneNumberId: string; accessToken: string }> {
-  const { data: config, error: configErr } = await db
-    .from('whatsapp_config')
-    .select('phone_number_id, access_token')
-    .eq('account_id', accountId)
-    .single()
+  const { config, error: configErr } = await resolveWhatsAppConfig<{
+    id?: string
+    phone_number_id: string
+    access_token: string
+    is_default?: boolean
+    created_at?: string
+  }>(db, accountId, {
+    configId: whatsappConfigId,
+    select: 'id, phone_number_id, access_token, is_default, created_at',
+  })
   if (configErr || !config) {
     throw new Error(t('send.notConfigured'))
   }
@@ -106,7 +113,7 @@ export async function engineSendText(
 
   // Same for the conversation the message lands in — see
   // conversation-scope.ts (GHSA-m4fx-g6pr-hrw8).
-  await assertConversationInAccount(db, args.conversationId, args.accountId)
+  const conv = await assertConversationInAccount(db, args.conversationId, args.accountId)
 
   // Phone number, or the business-scoped user ID when Meta has never
   // given us a number for this customer (issue #519).
@@ -121,6 +128,7 @@ export async function engineSendText(
   const { phoneNumberId, accessToken } = await loadAccountMetaCredentials(
     db,
     args.accountId,
+    conv.whatsapp_config_id,
   )
 
   const attempt = async (phone: string): Promise<string> => {
@@ -220,7 +228,7 @@ export async function engineSendMedia(
 
   // Same for the conversation the message lands in — see
   // conversation-scope.ts (GHSA-m4fx-g6pr-hrw8).
-  await assertConversationInAccount(db, args.conversationId, args.accountId)
+  const conv = await assertConversationInAccount(db, args.conversationId, args.accountId)
 
   // Phone number, or the business-scoped user ID when Meta has never
   // given us a number for this customer (issue #519).
@@ -235,6 +243,7 @@ export async function engineSendMedia(
   const { phoneNumberId, accessToken } = await loadAccountMetaCredentials(
     db,
     args.accountId,
+    conv.whatsapp_config_id,
   )
 
   const attempt = async (phone: string): Promise<string> => {
@@ -376,7 +385,7 @@ async function sendInteractiveViaMeta(
 
   // Same for the conversation the message lands in — see
   // conversation-scope.ts (GHSA-m4fx-g6pr-hrw8).
-  await assertConversationInAccount(db, input.conversationId, input.accountId)
+  const conv = await assertConversationInAccount(db, input.conversationId, input.accountId)
 
   // Phone number, or the business-scoped user ID when Meta has never
   // given us a number for this customer (issue #519).
@@ -391,6 +400,7 @@ async function sendInteractiveViaMeta(
   const { phoneNumberId, accessToken } = await loadAccountMetaCredentials(
     db,
     input.accountId,
+    conv.whatsapp_config_id,
   )
 
   const attempt = async (phone: string): Promise<string> => {

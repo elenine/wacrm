@@ -11,10 +11,19 @@ app secrets. This page walks through the three setups.
 
 | Value | Lives in | Scope |
 | --- | --- | --- |
-| Phone Number ID, WABA ID, access token, verify token, two-step PIN | `whatsapp_config` (one row per wacrm account, token encrypted) | per account |
+| Phone Number ID, WABA ID, access token, verify token, two-step PIN | `whatsapp_config` (one or more rows per wacrm account, token encrypted) | per WhatsApp number |
 | Webhook callback URL | your Meta App → WhatsApp → Configuration | per Meta App |
 | `META_APP_SECRET` | server environment | per deployment — **may list several** |
 | `META_APP_ID` | server environment | per deployment — single value |
+
+## Multiple WhatsApp numbers in one workspace
+
+A single wacrm workspace (`accounts` row) can connect **multiple WhatsApp numbers and WABAs** directly in **Settings → WhatsApp connection** via **Add WhatsApp Account**:
+
+* **Unified inbox:** Each conversation is bound to the `whatsapp_config_id` that received or initiated it, so the same contact can hold separate channel threads side by side, with channel badges, a channel filter, and a **New Chat** picker.
+* **Default number:** One number per workspace is marked **Default** (used as the fallback when no channel is specified, e.g. from the Public API without `whatsapp_config_id`).
+* **Templates & broadcasts:** Templates are scoped per WABA (`message_templates.waba_id`), and the Broadcast wizard / Template Manager let you choose which connected WhatsApp account to sync, submit, or send from.
+* **Automations, Flows & AI:** Outbound steps and auto-replies reply on the conversation's own `whatsapp_config_id`.
 
 Meta signs every webhook delivery with the secret of the App the WABA
 is subscribed to. wacrm checks that signature against

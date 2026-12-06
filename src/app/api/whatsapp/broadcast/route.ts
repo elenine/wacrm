@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { sendTemplateMessage } from '@/lib/whatsapp/meta-api'
 import { decrypt } from '@/lib/whatsapp/encryption'
+import { resolveWhatsAppConfig } from '@/lib/whatsapp/config-lookup'
 import type { SendTimeParams } from '@/lib/whatsapp/template-send-builder'
 import { resolveTemplateRow } from '@/lib/whatsapp/template-body'
 import {
@@ -89,6 +90,7 @@ export async function POST(request: Request) {
     const {
       recipients: newRecipients,
       phone_numbers,
+      whatsapp_config_id,
       template_name,
       template_language,
       template_params,
@@ -123,11 +125,15 @@ export async function POST(request: Request) {
       )
     }
 
-    const { data: config, error: configError } = await supabase
-      .from('whatsapp_config')
-      .select('*')
-      .eq('account_id', accountId)
-      .single()
+    const requestedConfigId =
+      typeof whatsapp_config_id === 'string' && whatsapp_config_id.trim()
+        ? whatsapp_config_id.trim()
+        : null
+
+    const { config, error: configError } = await resolveWhatsAppConfig(supabase, accountId, {
+      configId: requestedConfigId,
+      strict: Boolean(requestedConfigId),
+    })
 
     if (configError || !config) {
       return NextResponse.json(
@@ -151,6 +157,7 @@ export async function POST(request: Request) {
       accountId,
       template_name,
       template_language,
+      config.waba_id ?? null,
     )
     if (resolvedTemplate.malformed) {
       return NextResponse.json(
