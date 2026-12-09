@@ -11,9 +11,7 @@
     "passwordPlaceholder": "비밀번호를 입력하세요",
     "signingIn": "로그인 중...",
     "signIn": "로그인",
-    "noAccount": "계정이 없으신가요?",
-    "createAccount": "계정 만들기",
-    "linkExpired": "링크가 만료되었습니다. 비밀번호를 재설정하려면 “비밀번호를 잊으셨나요?”에서 새 링크를 요청하세요. 이메일 인증 중이었다면 다시 가입해 주세요.",
+    "linkExpired": "링크가 만료되었습니다. 비밀번호를 재설정하려면 “비밀번호를 잊으셨나요?”에서 새 링크를 요청하거나, 접근 권한이 필요하면 관리자에게 문의하세요.",
     "linkInvalid": "이 링크로는 로그인할 수 없습니다. 이메일 인증 중이었다면 이미 인증이 완료되었을 수 있으니 아래에서 로그인하세요. 비밀번호 재설정은 새 링크를 요청한 뒤 요청한 브라우저에서 열어 주세요."
   },
   "Sidebar": {
@@ -1698,7 +1696,7 @@
     },
     "invite": {
       "inviteCreated": "초대가 생성되었습니다",
-      "inviteCreatedDesc": "이 링크를 새 팀원과 공유하세요. <bold>{role}</bold> 역할로 가입(또는 로그인)해 계정에 합류할 수 있습니다. 링크는 <bold>{days}일</bold> 동안 유효합니다.",
+      "inviteCreatedDesc": "이 링크를 새 팀원과 공유하세요. <bold>{role}</bold> 역할로 로그인해 계정에 합류할 수 있습니다. 링크는 <bold>{days}일</bold> 동안 유효합니다.",
       "inviteLink": "초대 링크",
       "copy": "복사",
       "saveLinkNow": "지금 이 링크를 저장하세요.",
@@ -2317,29 +2315,6 @@
       "save": "저장"
     }
   },
-  "SignupPage": {
-    "passwordsMismatch": "비밀번호가 일치하지 않습니다",
-    "passwordTooShort": "비밀번호는 6자 이상이어야 합니다",
-    "checkEmailTitle": "이메일을 확인하세요",
-    "checkEmailDesc": "<strong>{email}</strong>로 확인 링크를 보냈습니다. 받은 편지함에서 링크를 클릭해 계정을 인증하세요.",
-    "backToSignIn": "로그인으로 돌아가기",
-    "titleJoin": "계정 만들고 참여하기",
-    "title": "계정 만들기",
-    "descJoin": "이메일을 인증한 뒤 초대를 수락해 팀에 참여하세요.",
-    "desc": "WhatsApp용 CRM Template을 시작하세요",
-    "fullNameLabel": "이름",
-    "fullNamePlaceholder": "홍길동",
-    "emailLabel": "이메일",
-    "emailPlaceholder": "you@example.com",
-    "passwordLabel": "비밀번호",
-    "passwordPlaceholder": "6자 이상",
-    "confirmPasswordLabel": "비밀번호 확인",
-    "confirmPasswordPlaceholder": "비밀번호를 다시 입력하세요",
-    "creating": "계정 만드는 중...",
-    "submit": "계정 만들기",
-    "haveAccount": "이미 계정이 있으신가요?",
-    "signIn": "로그인"
-  },
   "ForgotPasswordPage": {
     "checkEmailTitle": "이메일을 확인하세요",
     "checkEmailDesc": "<strong>{email}</strong>로 비밀번호 재설정 링크를 보냈습니다. 받은 편지함을 확인하세요.",
@@ -2391,20 +2366,17 @@
     "signOutFailed": "로그아웃할 수 없습니다. 페이지를 새로 고쳐 보세요.",
     "verifying": "초대 확인 중…",
     "tryAgain": "다시 시도",
-    "createNewAccount": "대신 새 계정 만들기",
     "signIn": "로그인",
     "invitedTo": "<account>{name}</account>에 초대되었습니다",
     "joinAs": "<badge>{role}</badge> 역할로 참여합니다. 링크는 {date}까지 유효합니다.",
     "accepting": "수락 중…",
     "acceptInvitation": "초대 수락",
-    "acceptNote": "수락하면 로그인 계정이 {name}으로 이동합니다. 가입 시 만들어진 빈 개인 계정은 정리됩니다.",
+    "acceptNote": "수락하면 로그인 계정이 {name}으로 이동합니다. 비어 있는 개인 계정은 정리됩니다.",
     "conflictTitle": "이 계정으로는 {name}에 참여할 수 없습니다",
-    "conflictBody": "<account>{name}</account>에 참여하려면 로그아웃한 뒤 다른 이메일 주소로 다시 가입하세요. 초대 링크는 만료되지 않은 한 계속 유효합니다.",
+    "conflictBody": "<account>{name}</account>에 참여하려면 로그아웃한 뒤 다른 계정으로 로그인하세요. 초대 링크는 만료되지 않은 한 계속 유효합니다.",
     "staySignedIn": "로그인 유지",
     "signingOut": "로그아웃 중…",
-    "signOutSwitch": "로그아웃 후 다른 이메일 사용",
-    "createAndJoin": "계정 만들고 참여하기",
-    "haveAccount": "이미 계정이 있습니다"
+    "signOutSwitch": "로그아웃 후 다른 이메일 사용"
   },
   "Notifications": {
     "assignedTitle": "새 대화가 배정되었습니다",

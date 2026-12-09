@@ -69,6 +69,22 @@ export async function middleware(request: NextRequest) {
     return withRefreshedCookies(NextResponse.redirect(url))
   }
 
+  // Public registration is disabled — redirect unauthenticated /signup
+  // requests to /login (preserving ?invite= for stale invite links).
+  if (
+    !user &&
+    (request.nextUrl.pathname === '/signup' ||
+      request.nextUrl.pathname.startsWith('/signup/'))
+  ) {
+    const url = request.nextUrl.clone()
+    const inviteToken = request.nextUrl.searchParams.get('invite')
+    url.pathname = '/login'
+    url.search = inviteToken
+      ? `?invite=${encodeURIComponent(inviteToken)}`
+      : ''
+    return withRefreshedCookies(NextResponse.redirect(url))
+  }
+
   // Protected pages - redirect to login if not authenticated
   // Every top-level route under src/app/(dashboard)/ belongs here —
   // middleware.test.ts reads that directory and fails on a missing one.

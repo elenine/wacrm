@@ -11,9 +11,7 @@
     "passwordPlaceholder": "Digite sua senha",
     "signingIn": "Entrando...",
     "signIn": "Entrar",
-    "noAccount": "Não tem uma conta?",
-    "createAccount": "Criar conta",
-    "linkExpired": "Esse link expirou. Para redefinir a senha, use “Esqueceu a senha?” para pedir um novo; se estava confirmando seu e-mail, cadastre-se novamente.",
+    "linkExpired": "Esse link expirou. Para redefinir a senha, use “Esqueceu a senha?” para pedir um novo ou fale com o administrador se precisar de acesso.",
     "linkInvalid": "Não foi possível entrar com esse link. Se estava confirmando seu e-mail, ele já pode estar verificado — basta entrar abaixo. Para redefinir a senha, peça um novo link e abra-o no mesmo navegador em que o solicitou."
   },
   "Sidebar": {
@@ -1698,7 +1696,7 @@
     },
     "invite": {
       "inviteCreated": "Convite criado",
-      "inviteCreatedDesc": "Compartilhe este link com o novo colega. Ele poderá se cadastrar (ou entrar) e ingressar na conta como <bold>{role}</bold>. O link é válido por <bold>{days} {days, plural, =1 {dia} other {dias}}</bold>.",
+      "inviteCreatedDesc": "Compartilhe este link com o novo colega. Ele poderá entrar e ingressar na conta como <bold>{role}</bold>. O link é válido por <bold>{days} {days, plural, =1 {dia} other {dias}}</bold>.",
       "inviteLink": "Link do convite",
       "copy": "Copiar",
       "saveLinkNow": "Salve este link agora.",
@@ -2317,29 +2315,6 @@
       "save": "Salvar"
     }
   },
-  "SignupPage": {
-    "passwordsMismatch": "As senhas não coincidem",
-    "passwordTooShort": "A senha deve ter pelo menos 6 caracteres",
-    "checkEmailTitle": "Verifique seu e-mail",
-    "checkEmailDesc": "Enviamos um link de confirmação para <strong>{email}</strong>. Verifique sua caixa de entrada e clique no link para confirmar sua conta.",
-    "backToSignIn": "Voltar ao login",
-    "titleJoin": "Criar conta e entrar na equipe",
-    "title": "Criar conta",
-    "descJoin": "Confirme seu e-mail e depois aceite o convite para entrar na sua equipe.",
-    "desc": "Comece a usar o Modelo de CRM para WhatsApp",
-    "fullNameLabel": "Nome completo",
-    "fullNamePlaceholder": "João Silva",
-    "emailLabel": "E-mail",
-    "emailPlaceholder": "voce@exemplo.com",
-    "passwordLabel": "Senha",
-    "passwordPlaceholder": "Pelo menos 6 caracteres",
-    "confirmPasswordLabel": "Confirmar senha",
-    "confirmPasswordPlaceholder": "Repita sua senha",
-    "creating": "Criando conta...",
-    "submit": "Criar conta",
-    "haveAccount": "Já tem uma conta?",
-    "signIn": "Entrar"
-  },
   "ForgotPasswordPage": {
     "checkEmailTitle": "Verifique seu e-mail",
     "checkEmailDesc": "Enviamos um link para redefinir a senha para <strong>{email}</strong>. Verifique sua caixa de entrada.",
@@ -2391,20 +2366,17 @@
     "signOutFailed": "Não foi possível sair. Tente recarregar a página.",
     "verifying": "Verificando convite…",
     "tryAgain": "Tentar novamente",
-    "createNewAccount": "Criar uma nova conta em vez disso",
     "signIn": "Entrar",
     "invitedTo": "Você foi convidado para <account>{name}</account>",
     "joinAs": "Você entrará como <badge>{role}</badge>. Link válido até {date}.",
     "accepting": "Aceitando…",
     "acceptInvitation": "Aceitar convite",
-    "acceptNote": "Ao aceitar, seu login passa para {name}. Sua conta pessoal vazia criada no cadastro será removida.",
+    "acceptNote": "Ao aceitar, seu login passa para {name}. Sua conta pessoal vazia será removida.",
     "conflictTitle": "Não é possível entrar em {name} com esta conta",
-    "conflictBody": "Para entrar em <account>{name}</account>, saia e cadastre-se novamente com um endereço de e-mail diferente. O link do convite continua válido enquanto não expirar.",
+    "conflictBody": "Para entrar em <account>{name}</account>, saia e entre novamente com uma conta diferente. O link do convite continua válido enquanto não expirar.",
     "staySignedIn": "Continuar conectado",
     "signingOut": "Saindo…",
-    "signOutSwitch": "Sair e usar outro e-mail",
-    "createAndJoin": "Criar conta e entrar na equipe",
-    "haveAccount": "Já tenho uma conta"
+    "signOutSwitch": "Sair e usar outro e-mail"
   },
   "Notifications": {
     "assignedTitle": "Nova conversa atribuída",

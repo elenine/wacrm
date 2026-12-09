@@ -11,9 +11,7 @@
     "passwordPlaceholder": "Ingresa tu contraseña",
     "signingIn": "Iniciando sesión...",
     "signIn": "Iniciar sesión",
-    "noAccount": "¿No tienes una cuenta?",
-    "createAccount": "Crear cuenta",
-    "linkExpired": "Ese enlace expiró. Para restablecer la contraseña, usa “¿Olvidaste tu contraseña?” y pide uno nuevo; si estabas confirmando tu correo, regístrate de nuevo.",
+    "linkExpired": "Ese enlace expiró. Para restablecer la contraseña, usa “¿Olvidaste tu contraseña?” y pide uno nuevo, o contacta a tu administrador si necesitas acceso.",
     "linkInvalid": "No se pudo iniciar sesión con ese enlace. Si estabas confirmando tu correo, es posible que ya esté verificado; inicia sesión abajo. Para restablecer la contraseña, pide un enlace nuevo y ábrelo en el mismo navegador desde el que lo solicitaste."
   },
   "Sidebar": {
@@ -1698,7 +1696,7 @@
     },
     "invite": {
       "inviteCreated": "Invitación creada",
-      "inviteCreatedDesc": "Comparte este enlace con tu nuevo compañero. Podrá registrarse (o iniciar sesión) y unirse a la cuenta como <bold>{role}</bold>. El enlace es válido por <bold>{days} {days, plural, =1 {día} other {días}}</bold>.",
+      "inviteCreatedDesc": "Comparte este enlace con tu nuevo compañero. Podrá iniciar sesión y unirse a la cuenta como <bold>{role}</bold>. El enlace es válido por <bold>{days} {days, plural, =1 {día} other {días}}</bold>.",
       "inviteLink": "Enlace de invitación",
       "copy": "Copiar",
       "saveLinkNow": "Guarda este enlace ahora.",
@@ -2317,29 +2315,6 @@
       "save": "Guardar"
     }
   },
-  "SignupPage": {
-    "passwordsMismatch": "Las contraseñas no coinciden",
-    "passwordTooShort": "La contraseña debe tener al menos 6 caracteres",
-    "checkEmailTitle": "Revisa tu correo",
-    "checkEmailDesc": "Enviamos un enlace de confirmación a <strong>{email}</strong>. Revisa tu bandeja de entrada y haz clic en el enlace para verificar tu cuenta.",
-    "backToSignIn": "Volver a iniciar sesión",
-    "titleJoin": "Crear cuenta y unirse",
-    "title": "Crear cuenta",
-    "descJoin": "Verifica tu correo y luego acepta la invitación para unirte a tu equipo.",
-    "desc": "Empieza a usar la Plantilla de CRM para WhatsApp",
-    "fullNameLabel": "Nombre completo",
-    "fullNamePlaceholder": "Juan Pérez",
-    "emailLabel": "Correo electrónico",
-    "emailPlaceholder": "you@example.com",
-    "passwordLabel": "Contraseña",
-    "passwordPlaceholder": "Al menos 6 caracteres",
-    "confirmPasswordLabel": "Confirmar contraseña",
-    "confirmPasswordPlaceholder": "Repite tu contraseña",
-    "creating": "Creando cuenta...",
-    "submit": "Crear cuenta",
-    "haveAccount": "¿Ya tienes una cuenta?",
-    "signIn": "Iniciar sesión"
-  },
   "ForgotPasswordPage": {
     "checkEmailTitle": "Revisa tu correo",
     "checkEmailDesc": "Enviamos un enlace para restablecer la contraseña a <strong>{email}</strong>. Revisa tu bandeja de entrada.",
@@ -2391,20 +2366,17 @@
     "signOutFailed": "No se pudo cerrar sesión. Intenta recargar la página.",
     "verifying": "Verificando invitación…",
     "tryAgain": "Intentar de nuevo",
-    "createNewAccount": "Crear una cuenta nueva en su lugar",
     "signIn": "Iniciar sesión",
     "invitedTo": "Te invitaron a <account>{name}</account>",
     "joinAs": "Te unirás como <badge>{role}</badge>. Enlace válido hasta {date}.",
     "accepting": "Aceptando…",
     "acceptInvitation": "Aceptar invitación",
-    "acceptNote": "Al aceptar, tu acceso pasa a {name}. La cuenta personal vacía que se creó al registrarte se eliminará.",
+    "acceptNote": "Al aceptar, tu acceso pasa a {name}. Tu cuenta personal vacía se eliminará.",
     "conflictTitle": "No puedes unirte a {name} con esta cuenta",
-    "conflictBody": "Para unirte a <account>{name}</account>, cierra sesión y regístrate de nuevo con otra dirección de correo. El enlace de invitación sigue siendo válido mientras no haya expirado.",
+    "conflictBody": "Para unirte a <account>{name}</account>, cierra sesión e inicia sesión con otra cuenta. El enlace de invitación sigue siendo válido mientras no haya expirado.",
     "staySignedIn": "Seguir con la sesión iniciada",
     "signingOut": "Cerrando sesión…",
-    "signOutSwitch": "Cerrar sesión y usar otro correo",
-    "createAndJoin": "Crear cuenta y unirse",
-    "haveAccount": "Ya tengo una cuenta"
+    "signOutSwitch": "Cerrar sesión y usar otro correo"
   },
   "Notifications": {
     "assignedTitle": "Nueva conversación asignada",

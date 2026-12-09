@@ -1,10 +1,37 @@
-# Auth emails: confirmation and password-reset links
+# Auth emails & user provisioning
 
-wacrm uses Supabase Auth for sign-up, sign-in and password reset. Two
-of those flows send an email with a link, and the link has to come back
-to **your** deployment. This page explains how the app asks for that,
-what Supabase needs to be told for it to comply, and what the symptoms
-look like when it isn't.
+wacrm uses Supabase Auth for sign-in and password reset. Public
+self-registration (`/signup`) is disabled — new organization users are
+provisioned by an administrator via `pnpm register-user` (which creates
+pre-confirmed users via the Supabase Admin API). Password reset still
+sends an email with a link, and that link has to come back to **your**
+deployment. This page explains how emailed links work, how to provision
+users, and what Supabase needs to be told.
+
+## Provisioning users (`pnpm register-user`)
+
+Run the CLI script from the project root (with `NEXT_PUBLIC_SUPABASE_URL`
+and `SUPABASE_SERVICE_ROLE_KEY` in `.env.local` or your environment):
+
+```bash
+# Interactive wizard (prompts for name, email, password, and account/role)
+pnpm register-user
+
+# List existing organization accounts
+pnpm register-user --list-accounts
+
+# Non-interactive: create a new organization owner
+pnpm register-user --name "Jane Doe" --email jane@org.com --password "..." --account-name "Acme Org"
+
+# Non-interactive: add a member to an existing organization account
+pnpm register-user --name "Alex Lee" --email alex@org.com --password "..." --account <account-uuid> --role agent
+```
+
+> **Disable public signups in Supabase Auth as well:** Because
+> `NEXT_PUBLIC_SUPABASE_ANON_KEY` is public in client bundles, also turn
+> off **"Allow new users to sign up"** in Hosted Supabase (**Authentication
+> → Sign In / Providers → User Signups**) or set `DISABLE_SIGNUP=true` in
+> self-hosted GoTrue `.env`.
 
 ## What the app does
 
@@ -14,8 +41,8 @@ forwards to the page the flow needs:
 
 | Flow | Started from | Link returns to |
 |---|---|---|
-| Email confirmation after sign-up | `/signup` | `/auth/callback?next=/dashboard` (or `/join/<token>` when signing up from an invite) |
 | Password reset | `/forgot-password` | `/auth/callback?next=/reset-password` |
+| Invite / magic link (if sent from Supabase) | Admin / Auth | `/auth/callback?next=/dashboard` |
 
 "The app's own origin" is the origin the browser loaded the page from
 (`window.location.origin`) — `https://crm.example.com` in production,

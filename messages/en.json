@@ -11,9 +11,7 @@
     "passwordPlaceholder": "Enter your password",
     "signingIn": "Signing in...",
     "signIn": "Sign in",
-    "noAccount": "Don't have an account?",
-    "createAccount": "Create account",
-    "linkExpired": "That link has expired. For a password reset, use “Forgot password?” to request a new one; if you were confirming your email, sign up again.",
+    "linkExpired": "That link has expired. For a password reset, use “Forgot password?” to request a new one, or contact your administrator if you need access.",
     "linkInvalid": "That link couldn’t be used to sign you in. If you were confirming your email, it may already be verified — just sign in below. For a password reset, request a new link and open it in the same browser you requested it from."
   },
   "Sidebar": {
@@ -1698,7 +1696,7 @@
     },
     "invite": {
       "inviteCreated": "Invite created",
-      "inviteCreatedDesc": "Share this link with your new teammate. They'll be able to sign up (or sign in) and join the account as <bold>{role}</bold>. The link is valid for <bold>{days} {days, plural, =1 {day} other {days}}</bold>.",
+      "inviteCreatedDesc": "Share this link with your new teammate. They'll be able to sign in and join the account as <bold>{role}</bold>. The link is valid for <bold>{days} {days, plural, =1 {day} other {days}}</bold>.",
       "inviteLink": "Invite link",
       "copy": "Copy",
       "saveLinkNow": "Save this link now.",
@@ -2317,29 +2315,6 @@
       "save": "Save"
     }
   },
-  "SignupPage": {
-    "passwordsMismatch": "Passwords do not match",
-    "passwordTooShort": "Password must be at least 6 characters",
-    "checkEmailTitle": "Check your email",
-    "checkEmailDesc": "We've sent a confirmation link to <strong>{email}</strong>. Please check your inbox and click the link to verify your account.",
-    "backToSignIn": "Back to sign in",
-    "titleJoin": "Create account & join",
-    "title": "Create account",
-    "descJoin": "Verify your email, then accept the invitation to join your team.",
-    "desc": "Get started with CRM Template for WhatsApp",
-    "fullNameLabel": "Full name",
-    "fullNamePlaceholder": "John Doe",
-    "emailLabel": "Email",
-    "emailPlaceholder": "you@example.com",
-    "passwordLabel": "Password",
-    "passwordPlaceholder": "At least 6 characters",
-    "confirmPasswordLabel": "Confirm password",
-    "confirmPasswordPlaceholder": "Repeat your password",
-    "creating": "Creating account...",
-    "submit": "Create account",
-    "haveAccount": "Already have an account?",
-    "signIn": "Sign in"
-  },
   "ForgotPasswordPage": {
     "checkEmailTitle": "Check your email",
     "checkEmailDesc": "We've sent a password reset link to <strong>{email}</strong>. Please check your inbox.",
@@ -2391,20 +2366,17 @@
     "signOutFailed": "Could not sign out. Try refreshing the page.",
     "verifying": "Verifying invitation…",
     "tryAgain": "Try again",
-    "createNewAccount": "Create a new account instead",
     "signIn": "Sign in",
     "invitedTo": "You're invited to <account>{name}</account>",
     "joinAs": "You'll join as <badge>{role}</badge>. Link valid until {date}.",
     "accepting": "Accepting…",
     "acceptInvitation": "Accept invitation",
-    "acceptNote": "Accepting moves your login into {name}. Your empty personal account from signup will be cleaned up.",
+    "acceptNote": "Accepting moves your login into {name}. Your empty personal account will be cleaned up.",
     "conflictTitle": "Can't join {name} with this account",
-    "conflictBody": "To join <account>{name}</account>, sign out and sign up again with a different email address. The invite link stays valid as long as it hasn't expired.",
+    "conflictBody": "To join <account>{name}</account>, sign out and sign in with a different account. The invite link stays valid as long as it hasn't expired.",
     "staySignedIn": "Stay signed in",
     "signingOut": "Signing out…",
-    "signOutSwitch": "Sign out & use a different email",
-    "createAndJoin": "Create account & join",
-    "haveAccount": "I already have an account"
+    "signOutSwitch": "Sign out & use a different email"
   },
   "Notifications": {
     "assignedTitle": "New conversation assigned",
