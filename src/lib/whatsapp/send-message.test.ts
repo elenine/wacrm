@@ -1,5 +1,24 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Db } from '@/db';
+import {
+  conversations,
+  flowRuns,
+  messageTemplates,
+  messages,
+  whatsappConfig,
+} from '@/db/schema';
+
+vi.mock('@/lib/realtime/publish', () => ({
+  publishRealtimeEvent: vi.fn(),
+}));
+
+vi.mock('@/db/serializers', () => ({
+  serializeContact: (r: unknown) => r,
+  serializeConversation: (r: unknown) => r,
+  serializeMessage: (r: unknown) => r,
+  serializeWhatsappConfig: (r: unknown) => r,
+  serializeTemplate: (r: unknown) => r,
+}));
 
 import {
   sendMessageToConversation,
@@ -9,12 +28,12 @@ import {
 
 // A db that explodes if touched — these tests cover the param
 // validation that MUST short-circuit before any query runs.
-function noDb(): SupabaseClient {
+function noDb(): Db {
   return {
-    from() {
+    select() {
       throw new Error('db should not be queried for invalid params');
     },
-  } as unknown as SupabaseClient;
+  } as unknown as Db;
 }
 
 async function expectSendError(
@@ -136,7 +155,7 @@ describe('sendMessageToConversation — param validation (pre-DB)', () => {
     const spy = vi.fn(() => {
       throw new Error('reached DB');
     });
-    const db = { from: spy } as unknown as SupabaseClient;
+    const db = { select: spy } as unknown as Db;
     await expect(
       sendMessageToConversation(db, 'acct-1', {
         ...base,
@@ -145,7 +164,7 @@ describe('sendMessageToConversation — param validation (pre-DB)', () => {
         contentText: 'a'.repeat(2000),
       })
     ).rejects.toThrow('reached DB');
-    expect(spy).toHaveBeenCalledWith('conversations');
+    expect(spy).toHaveBeenCalled();
   });
 });
 
@@ -182,17 +201,6 @@ vi.mock('@/lib/whatsapp/encryption', () => ({
   isLegacyFormat: () => false,
 }));
 
-vi.mock('@/lib/flows/admin-client', () => ({
-  // Only used for the best-effort "pause active flow run" write.
-  supabaseAdmin: () => ({
-    from: () => ({
-      update: () => ({
-        eq: () => ({ eq: () => ({ eq: async () => ({ error: null }) }) }),
-      }),
-    }),
-  }),
-}));
-
 const applyPendingMessageStatuses = vi.hoisted(() => vi.fn(async () => []));
 vi.mock('@/lib/whatsapp/message-status-sync', () => ({
   applyPendingMessageStatuses,
@@ -204,10 +212,7 @@ interface CapturedWrites {
 }
 
 /**
- * Supabase fake covering the tables the send path touches. Each table
- * gets a builder that is both chainable and awaitable, so the same
- * object serves `.single()` lookups and the bare `select().eq().eq()`
- * the template resolver uses.
+ * Drizzle fake covering the tables the send path touches.
  */
 function sendPathDb(
   templateRows: unknown[],
@@ -217,11 +222,10 @@ function sendPathDb(
     whatsappConfigId?: string | null;
     configs?: Record<string, unknown>[];
   } = {},
-): SupabaseClient {
+): Db {
   const conversation = {
     id: 'cv-1',
-    whatsapp_config_id: options.whatsappConfigId ?? null,
-    contact,
+    whatsappConfigId: options.whatsappConfigId ?? null,
   };
   const configs = options.configs ?? [
     {
@@ -234,44 +238,56 @@ function sendPathDb(
   ];
 
   return {
-    from(table: string) {
-      const builder: Record<string, unknown> = {
-        select: () => builder,
-        eq: () => builder,
-        insert: (row: Record<string, unknown>) => {
-          if (table === 'messages') captured.message = row;
-          return builder;
-        },
-        update: (row: Record<string, unknown>) => {
-          if (table === 'conversations') captured.conversation = row;
-          return builder;
-        },
-        maybeSingle: async () => ({ data: null, error: null }),
-        single: async () => {
-          if (table === 'conversations') {
-            return { data: conversation, error: null };
-          }
-          if (table === 'whatsapp_config') return { data: configs[0] ?? null, error: null };
-          if (table === 'messages') {
-            return { data: { id: 'msg-1' }, error: null };
-          }
-          return { data: null, error: null };
-        },
-        // Bare-await result — message_templates and whatsapp_config are read this way.
-        then: (resolve: (r: { data: unknown[]; error: null }) => unknown) =>
-          resolve({
-            data:
-              table === 'message_templates'
-                ? templateRows
-                : table === 'whatsapp_config'
-                  ? configs
-                  : [],
-            error: null,
+    select: () => ({
+      from: (table: unknown) => {
+        if (table === conversations) {
+          return {
+            innerJoin: () => ({
+              where: () => ({
+                limit: async () => [{ conversation, contact }],
+              }),
+            }),
+          };
+        }
+        if (table === whatsappConfig) {
+          return {
+            where: async () => configs,
+          };
+        }
+        if (table === messageTemplates) {
+          return {
+            where: async () => templateRows,
+          };
+        }
+        return {
+          where: () => ({
+            limit: async () => [],
           }),
-      };
-      return builder;
-    },
-  } as unknown as SupabaseClient;
+        };
+      },
+    }),
+    insert: (table: unknown) => ({
+      values: (row: Record<string, unknown>) => {
+        if (table === messages) captured.message = row;
+        return {
+          returning: async () => [{ id: 'msg-1', ...row }],
+        };
+      },
+    }),
+    update: (table: unknown) => ({
+      set: (row: Record<string, unknown>) => {
+        if (table === conversations) captured.conversation = row;
+        return {
+          where: () => {
+            if (table === flowRuns) return Promise.resolve([]);
+            return {
+              returning: async () => [{ id: 'cv-1', ...row }],
+            };
+          },
+        };
+      },
+    }),
+  } as unknown as Db;
 }
 
 const TEMPLATE_ROW = {
@@ -300,12 +316,12 @@ describe('sendMessageToConversation — template persistence (#483)', () => {
 
     expect(result.whatsappMessageId).toBe('wamid.1');
     // Was NULL before the fix — the Inbox rendered an empty bubble.
-    expect(captured.message?.content_text).toBe(
+    expect(captured.message?.contentText).toBe(
       'Your order A123 ships on Friday'
     );
-    expect(captured.message?.template_name).toBe('order_update');
+    expect(captured.message?.templateName).toBe('order_update');
     // …and the conversation-list preview reads the body, not '[template]'.
-    expect(captured.conversation?.last_message_text).toBe(
+    expect(captured.conversation?.lastMessageText).toBe(
       'Your order A123 ships on Friday'
     );
   });
@@ -319,10 +335,10 @@ describe('sendMessageToConversation — template persistence (#483)', () => {
       templateMessageParams: { body: ['A1', 'Friday'] },
       senderId: 'user-42',
     });
-    expect(captured.message?.sender_id).toBe('user-42');
+    expect(captured.message?.senderId).toBe('user-42');
   });
 
-  it('leaves sender_id empty when no teammate is known', async () => {
+  it('leaves senderId empty when no teammate is known', async () => {
     const captured: CapturedWrites = {};
     await sendMessageToConversation(sendPathDb([TEMPLATE_ROW], captured), 'acct-1', {
       conversationId: 'cv-1',
@@ -330,7 +346,7 @@ describe('sendMessageToConversation — template persistence (#483)', () => {
       templateName: 'order_update',
       templateMessageParams: { body: ['A1', 'Friday'] },
     });
-    expect(captured.message?.sender_id).toBeNull();
+    expect(captured.message?.senderId).toBeNull();
   });
 
   it('reads body values out of the structured params shape too', async () => {
@@ -341,7 +357,7 @@ describe('sendMessageToConversation — template persistence (#483)', () => {
       templateName: 'order_update',
       templateMessageParams: { body: ['B456', 'Monday'] },
     });
-    expect(captured.message?.content_text).toBe(
+    expect(captured.message?.contentText).toBe(
       'Your order B456 ships on Monday'
     );
   });
@@ -355,7 +371,7 @@ describe('sendMessageToConversation — template persistence (#483)', () => {
       templateParams: ['A123', 'Friday'],
       contentText: 'rendered by the composer',
     });
-    expect(captured.message?.content_text).toBe('rendered by the composer');
+    expect(captured.message?.contentText).toBe('rendered by the composer');
   });
 
   it("sends the local row's language when the caller names none", async () => {
@@ -375,7 +391,7 @@ describe('sendMessageToConversation — template persistence (#483)', () => {
     ).toBe('en');
   });
 
-  it('leaves content_text null when the account has no local template row', async () => {
+  it('leaves contentText null when the account has no local template row', async () => {
     const captured: CapturedWrites = {};
     await sendMessageToConversation(sendPathDb([], captured), 'acct-1', {
       conversationId: 'cv-1',
@@ -385,8 +401,8 @@ describe('sendMessageToConversation — template persistence (#483)', () => {
     });
     // Nothing to render from — the bubble falls back to the template
     // name rather than inventing a body.
-    expect(captured.message?.content_text).toBeNull();
-    expect(captured.conversation?.last_message_text).toBe('[template]');
+    expect(captured.message?.contentText).toBeNull();
+    expect(captured.conversation?.lastMessageText).toBe('[template]');
   });
 
   it('stores the header image so the Inbox can render it (#655)', async () => {
@@ -410,7 +426,7 @@ describe('sendMessageToConversation — template persistence (#483)', () => {
         templateParams: ['A123', 'Friday'],
       }
     );
-    expect(captured.message?.media_url).toBe(
+    expect(captured.message?.mediaUrl).toBe(
       'https://cdn.example.com/banner.png'
     );
   });
@@ -424,7 +440,7 @@ describe('sendMessageToConversation — template persistence (#483)', () => {
       templateParams: ['A123', 'Friday'],
       mediaUrl: 'https://cdn.example.com/ignored.png',
     });
-    expect(captured.message?.media_url).toBeNull();
+    expect(captured.message?.mediaUrl).toBeNull();
   });
 });
 

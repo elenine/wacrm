@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { createTranslator } from 'next-intl';
+import { createTranslator } from 'use-intl';
 
 // Locale dictionaries are hand-maintained. English is the source of
 // truth (src/i18n/request.ts falls back to en.json only when a whole

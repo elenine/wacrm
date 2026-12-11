@@ -5,18 +5,20 @@ import type { ApiKeyRow } from "@/lib/api-keys/store";
 import { ApiError } from "@/lib/api/v1/respond";
 import { __resetRateLimitForTests, RATE_LIMITS } from "@/lib/rate-limit";
 
-// Mock the service-role client factory — requireApiKey only stashes
-// the returned client in the context; tests never call through it.
-vi.mock("@/lib/flows/admin-client", () => ({
-  supabaseAdmin: () => ({ __isMockAdminClient: true }),
+const fakeDb = vi.hoisted(() => ({ __isMockDb: true }));
+vi.mock("@/db", () => ({
+  getDb: () => fakeDb,
 }));
 
 // Mock the store so we control which row a hash resolves to.
-const findActiveKeyByHash = vi.fn<(hash: string) => Promise<ApiKeyRow | null>>();
+const findActiveKeyByHash = vi.fn<
+  (hash: string, db?: unknown) => Promise<ApiKeyRow | null>
+>();
 const touchLastUsed = vi.fn();
 vi.mock("@/lib/api-keys/store", () => ({
-  findActiveKeyByHash: (hash: string) => findActiveKeyByHash(hash),
-  touchLastUsed: (id: string) => touchLastUsed(id),
+  findActiveKeyByHash: (hash: string, db?: unknown) =>
+    findActiveKeyByHash(hash, db),
+  touchLastUsed: (id: string, db?: unknown) => touchLastUsed(id, db),
 }));
 
 // Import AFTER the mocks are registered.
@@ -53,7 +55,11 @@ afterEach(() => {
   __resetRateLimitForTests();
 });
 
-async function expectApiError(p: Promise<unknown>, code: string, status: number) {
+async function expectApiError(
+  p: Promise<unknown>,
+  code: string,
+  status: number,
+) {
   await expect(p).rejects.toBeInstanceOf(ApiError);
   await p.catch((e: unknown) => {
     const err = e as ApiError;
@@ -90,10 +96,11 @@ describe("requireApiKey", () => {
     findActiveKeyByHash.mockResolvedValue(row());
     const ctx = await requireApiKey(reqWith(`Bearer ${KEY}`));
     expect(ctx.authType).toBe("api_key");
+    expect(ctx.db).toBe(fakeDb);
     expect(ctx.accountId).toBe("acct-1");
     expect(ctx.keyId).toBe("key-1");
     expect(ctx.scopes).toEqual(["messages:send"]);
-    expect(touchLastUsed).toHaveBeenCalledWith("key-1");
+    expect(touchLastUsed).toHaveBeenCalledWith("key-1", fakeDb);
   });
 
   it("accepts a bare key without the 'Bearer ' prefix", async () => {
@@ -113,7 +120,11 @@ describe("requireApiKey", () => {
 
   it("propagates a store outage instead of reporting an invalid key", async () => {
     findActiveKeyByHash.mockRejectedValue(
-      new ApiError("unavailable", "API key verification is temporarily unavailable", 503),
+      new ApiError(
+        "unavailable",
+        "API key verification is temporarily unavailable",
+        503,
+      ),
     );
     await expectApiError(
       requireApiKey(reqWith(`Bearer ${KEY}`)),
@@ -139,7 +150,6 @@ describe("requireApiKey", () => {
 
   it("429s once the per-key budget is exhausted", async () => {
     findActiveKeyByHash.mockResolvedValue(row());
-    // Burn the whole window.
     for (let i = 0; i < RATE_LIMITS.publicApi.limit; i++) {
       await requireApiKey(reqWith(`Bearer ${KEY}`));
     }

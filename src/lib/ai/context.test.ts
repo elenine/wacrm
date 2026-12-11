@@ -1,53 +1,50 @@
-import { describe, it, expect } from 'vitest'
-import type { SupabaseClient } from '@supabase/supabase-js'
-import { buildConversationContext } from './context'
+import { describe, it, expect } from "vitest";
+import type { Db } from "@/db";
+import { buildConversationContext } from "./context";
 
-/** Minimal fake matching the query chain in buildConversationContext:
- *  from().select().eq().eq().order().limit() → { data, error }. */
-function fakeDb(rows: unknown[]): SupabaseClient {
+function fakeDb(rows: unknown[]): Db {
   const chain = {
-    from: () => chain,
     select: () => chain,
-    eq: () => chain,
-    order: () => chain,
-    limit: () => Promise.resolve({ data: rows, error: null }),
-  }
-  return chain as unknown as SupabaseClient
+    from: () => chain,
+    where: () => chain,
+    orderBy: () => chain,
+    limit: async () => rows,
+  };
+  return chain as unknown as Db;
 }
 
-describe('buildConversationContext', () => {
-  it('maps sender_type to role and returns chronological order', async () => {
-    // DB returns newest-first (created_at DESC); the fn reverses it.
+describe("buildConversationContext", () => {
+  it("maps senderType to role and returns chronological order", async () => {
     const rows = [
-      { sender_type: 'customer', content_text: 'third' },
-      { sender_type: 'agent', content_text: 'second' },
-      { sender_type: 'customer', content_text: 'first' },
-    ]
-    const out = await buildConversationContext(fakeDb(rows), 'conv-1')
+      { senderType: "customer", contentText: "third" },
+      { senderType: "agent", contentText: "second" },
+      { senderType: "customer", contentText: "first" },
+    ];
+    const out = await buildConversationContext(fakeDb(rows), "conv-1");
     expect(out).toEqual([
-      { role: 'user', content: 'first' },
-      { role: 'assistant', content: 'second' },
-      { role: 'user', content: 'third' },
-    ])
-  })
+      { role: "user", content: "first" },
+      { role: "assistant", content: "second" },
+      { role: "user", content: "third" },
+    ]);
+  });
 
-  it('treats bot messages as assistant', async () => {
+  it("treats bot messages as assistant", async () => {
     const out = await buildConversationContext(
-      fakeDb([{ sender_type: 'bot', content_text: 'auto reply' }]),
-      'conv-1',
-    )
-    expect(out).toEqual([{ role: 'assistant', content: 'auto reply' }])
-  })
+      fakeDb([{ senderType: "bot", contentText: "auto reply" }]),
+      "conv-1",
+    );
+    expect(out).toEqual([{ role: "assistant", content: "auto reply" }]);
+  });
 
-  it('drops empty / whitespace-only messages', async () => {
+  it("drops empty / whitespace-only messages", async () => {
     const out = await buildConversationContext(
       fakeDb([
-        { sender_type: 'customer', content_text: '   ' },
-        { sender_type: 'customer', content_text: null },
-        { sender_type: 'customer', content_text: 'real' },
+        { senderType: "customer", contentText: "   " },
+        { senderType: "customer", contentText: null },
+        { senderType: "customer", contentText: "real" },
       ]),
-      'conv-1',
-    )
-    expect(out).toEqual([{ role: 'user', content: 'real' }])
-  })
-})
+      "conv-1",
+    );
+    expect(out).toEqual([{ role: "user", content: "real" }]);
+  });
+});

@@ -19,6 +19,11 @@
 
 # production
 /build
+/dist
+/.output
+/.wrangler
+/worker-configuration.d.ts
+/src/routeTree.gen.ts
 
 # misc
 .DS_Store
@@ -32,6 +37,8 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+.dev.vars
+.dev.vars.*
 # keep example files so forkers have a template to copy
 !.env.local.example
 !.env.example

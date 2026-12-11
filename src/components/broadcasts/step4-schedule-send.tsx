@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import { countAudience, type AudienceConfig } from '@/lib/broadcast-audience';
-import { createClient } from '@/lib/supabase/client';
 import type { MessageTemplate, WhatsAppAccountSummary } from '@/types';
 import { formatWhatsAppAccountLabel } from '@/lib/whatsapp/config-lookup';
 import { Button } from '@/components/ui/button';
@@ -17,7 +16,7 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 import { ArrowLeft, Send, Loader2, Users, Save } from 'lucide-react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from "use-intl";
 
 interface Step4Props {
   name: string;
@@ -53,7 +52,7 @@ export function Step4ScheduleSend({
     async function calculateReach() {
       setLoadingReach(true);
       try {
-        setEstimatedReach((await countAudience(createClient(), audience)) ?? 0);
+        setEstimatedReach((await countAudience(audience)) ?? 0);
       } catch {
         setEstimatedReach(0);
       } finally {

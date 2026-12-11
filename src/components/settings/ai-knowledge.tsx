@@ -14,7 +14,7 @@ import {
   CardTitle,
   CardDescription,
 } from '@/components/ui/card';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from "use-intl";
 
 interface DocSummary {
   id: string;
@@ -48,7 +48,10 @@ export function AiKnowledgeCard({
     setLoading(true);
     try {
       const res = await fetch('/api/ai/knowledge');
-      const data = await res.json();
+      const data = (await res.json()) as {
+        documents?: DocSummary[];
+        error?: string;
+      };
       if (res.ok) setDocs(data.documents ?? []);
       else toast.error(data.error ?? t('loadFailed'));
     } catch {
@@ -73,7 +76,11 @@ export function AiKnowledgeCard({
   const openEdit = async (id: string) => {
     try {
       const res = await fetch(`/api/ai/knowledge/${id}`);
-      const data = await res.json();
+      const data = (await res.json()) as {
+        error?: string;
+        title?: string;
+        content?: string;
+      };
       if (!res.ok) {
         toast.error(data.error ?? t('openFailed'));
         return;
@@ -108,7 +115,10 @@ export function AiKnowledgeCard({
           body: JSON.stringify({ title: title.trim(), content: content.trim() }),
         },
       );
-      const data = await res.json();
+      const data = (await res.json()) as {
+        warning?: string;
+        error?: string;
+      };
       if (res.ok) {
         // A 200 with `warning` means saved but indexing degraded.
         if (data.warning) toast.warning(data.warning);
@@ -132,7 +142,7 @@ export function AiKnowledgeCard({
         toast.success(t('removeSuccess'));
         setDocs((d) => d.filter((x) => x.id !== id));
       } else {
-        const data = await res.json();
+        const data = (await res.json()) as { error?: string };
         toast.error(data.error ?? t('removeFailed'));
       }
     } catch {
@@ -144,7 +154,14 @@ export function AiKnowledgeCard({
     setReindexing(true);
     try {
       const res = await fetch('/api/ai/knowledge/reindex', { method: 'POST' });
-      const data = await res.json();
+      const data = (await res.json()) as {
+        failed?: string[];
+        keyword_only?: string[];
+        reindexed: number;
+        total: number;
+        success?: boolean;
+        error?: string;
+      };
       const failed: string[] = Array.isArray(data.failed) ? data.failed : [];
       const keywordOnly: string[] = Array.isArray(data.keyword_only) ? data.keyword_only : [];
       if (res.ok && failed.length > 0) {

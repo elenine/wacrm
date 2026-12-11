@@ -6,7 +6,7 @@ import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
-import { useTranslations } from "next-intl"
+import { useTranslations } from "use-intl"
 
 /** Localised "Close" text for the built-in close buttons. */
 function CloseLabel() {

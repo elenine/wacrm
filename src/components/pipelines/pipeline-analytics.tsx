@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/tooltip";
 import { useAuth } from "@/hooks/use-auth";
 import { formatCurrency } from "@/lib/currency";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 
 interface PipelineAnalyticsProps {
   stages: PipelineStage[];

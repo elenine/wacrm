@@ -62,7 +62,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from "use-intl";
 import { RequireRole } from '@/components/auth/require-role';
 import { useAuth } from '@/hooks/use-auth';
 import { usePresence } from '@/hooks/use-presence';
@@ -150,7 +150,9 @@ export function MembersTab() {
       ]);
 
       if (!mres.ok) {
-        const payload = await mres.json().catch(() => ({}));
+        const payload = (await mres.json().catch(() => ({}))) as {
+          error?: string;
+        };
         toast.error(payload.error || t('loadFailed'));
         return;
       }
@@ -159,7 +161,9 @@ export function MembersTab() {
 
       if (ires) {
         if (!ires.ok) {
-          const payload = await ires.json().catch(() => ({}));
+          const payload = (await ires.json().catch(() => ({}))) as {
+            error?: string;
+          };
           toast.error(payload.error || t('loadInvitationsFailed'));
           return;
         }
@@ -209,7 +213,9 @@ export function MembersTab() {
             m.user_id === member.user_id ? { ...m, role: previousRole } : m,
           ),
         );
-        const payload = await res.json().catch(() => ({}));
+        const payload = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
         toast.error(payload.error || t('updateRoleFailed'));
         return;
       }
@@ -237,7 +243,9 @@ export function MembersTab() {
         { method: 'DELETE' },
       );
       if (!res.ok) {
-        const payload = await res.json().catch(() => ({}));
+        const payload = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
         toast.error(payload.error || t('removeFailed'));
         return;
       }
@@ -260,7 +268,9 @@ export function MembersTab() {
         method: 'DELETE',
       });
       if (!res.ok) {
-        const payload = await res.json().catch(() => ({}));
+        const payload = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
         toast.error(payload.error || t('revokeFailed'));
         return;
       }

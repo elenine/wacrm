@@ -16,13 +16,9 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { createClient } from "@/lib/supabase/client";
+import { apiFetch, ApiClientError } from "@/lib/api-client";
 import type { Pipeline, PipelineStage } from "@/types";
-import {
-  buildStageUpdateRows,
-  reconcileStages,
-  sortByPosition,
-} from "@/lib/pipelines/stage-sync";
+import { reconcileStages, sortByPosition } from "@/lib/pipelines/stage-sync";
 import {
   Dialog,
   DialogContent,
@@ -40,7 +36,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 
 const STAGE_COLORS = [
   "#3b82f6",
@@ -75,7 +71,6 @@ export function PipelineSettings({
   onCreateNewPipeline,
 }: PipelineSettingsProps) {
   const t = useTranslations("Pipelines.settings");
-  const supabase = createClient();
 
   const [name, setName] = useState(pipeline.name);
   const [localStages, setLocalStages] = useState<PipelineStage[]>(stages);
@@ -86,9 +81,6 @@ export function PipelineSettings({
   const [deleting, setDeleting] = useState(false);
   const wasOpen = useRef(false);
 
-  // Reset form state when the dialog opens or its prop inputs change
-  // — legitimate prop-driven sync.
-  /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     if (!open) {
       wasOpen.current = false;
@@ -103,7 +95,6 @@ export function PipelineSettings({
     setLocalStages(sortByPosition(stages));
     setShowDeleteConfirm(false);
   }, [open, pipeline, stages]);
-  /* eslint-enable react-hooks/set-state-in-effect */
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
@@ -120,104 +111,107 @@ export function PipelineSettings({
 
   async function handleSave() {
     setSaving(true);
-
-    const existing = await supabase
-      .from("pipeline_stages")
-      .select("id")
-      .eq("pipeline_id", pipeline.id);
-    if (existing.error) {
+    try {
+      await Promise.all([
+        apiFetch(`/api/pipelines/${pipeline.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ name: name.trim() }),
+        }),
+        apiFetch(`/api/pipelines/${pipeline.id}/stages`, {
+          method: "PUT",
+          body: JSON.stringify({
+            stages: localStages.map((s) => ({
+              id: s.id,
+              name: s.name,
+              color: s.color,
+            })),
+          }),
+        }),
+      ]);
+      onOpenChange(false);
+      onPipelinesChanged();
+      onStagesChanged();
+      toast.success(t("toastSaved"));
+    } catch {
+      toast.error(t("toastFailedSave"));
+    } finally {
       setSaving(false);
-      toast.error(t("toastFailedSave"));
-      return;
     }
-    const existingIds = new Set((existing.data ?? []).map((row) => row.id as string));
-
-    // One upsert for all stages — batches N stage writes into a single
-    // round-trip. Previous implementation did N sequential UPDATEs which
-    // latency-scaled linearly with stage count.
-    const stageRows = buildStageUpdateRows(localStages, existingIds);
-
-    const [renameRes, stagesRes] = await Promise.all([
-      supabase
-        .from("pipelines")
-        .update({ name: name.trim() })
-        .eq("id", pipeline.id),
-      supabase.from("pipeline_stages").upsert(stageRows, { onConflict: "id" }),
-    ]);
-
-    setSaving(false);
-
-    if (renameRes.error || stagesRes.error) {
-      toast.error(t("toastFailedSave"));
-      return;
-    }
-
-    onOpenChange(false);
-    onPipelinesChanged();
-    onStagesChanged();
-    toast.success(t("toastSaved"));
   }
 
   async function handleAddStage() {
     const trimmed = newStageName.trim();
     if (!trimmed) return;
-    const { data, error } = await supabase
-      .from("pipeline_stages")
-      .insert({
-        pipeline_id: pipeline.id,
-        name: trimmed,
-        color: newStageColor,
-        position: localStages.length,
-      })
-      .select()
-      .single();
-    if (error || !data) {
+    try {
+      const res = await apiFetch<{ stages: PipelineStage[] }>(
+        `/api/pipelines/${pipeline.id}/stages`,
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            stages: [
+              ...localStages.map((s) => ({
+                id: s.id,
+                name: s.name,
+                color: s.color,
+              })),
+              { name: trimmed, color: newStageColor },
+            ],
+          }),
+        },
+      );
+      setLocalStages(res.stages ?? []);
+      setNewStageName("");
+      setNewStageColor(
+        STAGE_COLORS[(localStages.length + 1) % STAGE_COLORS.length],
+      );
+      onStagesChanged();
+    } catch {
       toast.error(t("toastFailedAddStage"));
-      return;
     }
-    setLocalStages((current) => [...current, data as PipelineStage]);
-    setNewStageName("");
-    setNewStageColor(STAGE_COLORS[(localStages.length + 1) % STAGE_COLORS.length]);
-    onStagesChanged();
   }
 
   async function handleRemoveStage(stageId: string) {
-    // Refuse to delete if deals still reference the stage (FK would fail).
-    const { count } = await supabase
-      .from("deals")
-      .select("id", { count: "exact", head: true })
-      .eq("stage_id", stageId);
-    if (count && count > 0) {
-      toast.error(t("toastMoveOrDeleteDeals"));
-      return;
+    try {
+      const res = await apiFetch<{ stages: PipelineStage[] }>(
+        `/api/pipelines/${pipeline.id}/stages`,
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            stages: localStages
+              .filter((s) => s.id !== stageId)
+              .map((s) => ({
+                id: s.id,
+                name: s.name,
+                color: s.color,
+              })),
+          }),
+        },
+      );
+      setLocalStages(res.stages ?? []);
+      onStagesChanged();
+    } catch (err) {
+      if (err instanceof ApiClientError && err.status === 409) {
+        toast.error(t("toastMoveOrDeleteDeals"));
+      } else {
+        toast.error(t("toastFailedDeleteStage"));
+      }
     }
-    const { error } = await supabase
-      .from("pipeline_stages")
-      .delete()
-      .eq("id", stageId);
-    if (error) {
-      toast.error(t("toastFailedDeleteStage"));
-      return;
-    }
-    setLocalStages((current) => current.filter((s) => s.id !== stageId));
-    onStagesChanged();
   }
 
   async function handleDeletePipeline() {
     setDeleting(true);
-    // ON DELETE CASCADE handles deals + stages.
-    const { error } = await supabase
-      .from("pipelines")
-      .delete()
-      .eq("id", pipeline.id);
-    setDeleting(false);
-    if (error) {
+    try {
+      await apiFetch(`/api/pipelines/${pipeline.id}`, {
+        method: "DELETE",
+      });
+      onOpenChange(false);
+      onPipelinesChanged();
+      toast.success(t("toastDeleted"));
+    } catch {
       toast.error(t("toastFailedDeletePipeline"));
-      return;
+    } finally {
+      setDeleting(false);
     }
-    onOpenChange(false);
-    onPipelinesChanged();
-    toast.success(t("toastDeleted"));
   }
 
   return (
@@ -330,7 +324,7 @@ export function PipelineSettings({
                     placeholder={t("newStageNamePlaceholder")}
                     className="border-border bg-muted text-sm text-foreground"
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") handleAddStage();
+                      if (e.key === "Enter") void handleAddStage();
                     }}
                   />
                   <Button

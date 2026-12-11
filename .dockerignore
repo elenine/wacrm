@@ -8,6 +8,8 @@ supabase
 *.md
 !README.md
 .env*
+.dev.vars
+.dev.vars.*
 !.env.local.example
 Dockerfile
 docker-compose*.yml

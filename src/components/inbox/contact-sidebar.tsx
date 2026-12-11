@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { createClient } from "@/lib/supabase/client";
+import { apiFetch } from "@/lib/api-client";
 import { useAuth } from "@/hooks/use-auth";
 import { canSendMessages } from "@/lib/auth/roles";
 import { cn } from "@/lib/utils";
@@ -11,7 +11,6 @@ import {
   Mail,
   Copy,
   Check,
-  User,
   Tag as TagIcon,
   DollarSign,
   StickyNote,
@@ -32,7 +31,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { format } from "date-fns";
-import { useLocale, useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "use-intl";
 import { getDateLocale } from "@/i18n/date-locale";
 import { contactHandle } from "@/lib/whatsapp/wa-identity";
 import { addContactTag, deleteContactTag } from "@/lib/contacts/tag-api";
@@ -76,49 +75,30 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
   const fetchContactData = useCallback(async () => {
     if (!contact) return;
 
-    const supabase = createClient();
+    const targetId = contact.id;
+    try {
+      const [contactRes, allTagsRes] = await Promise.all([
+        apiFetch<{
+          contact?: Contact;
+          tags?: (Tag & { contact_tag_id: string })[];
+          notes?: ContactNote[];
+          deals?: Deal[];
+        }>(`/api/contacts/${targetId}`),
+        apiFetch<{ tags?: Tag[] }>("/api/tags"),
+      ]);
 
-    // Fetch deals, notes, tags, and the current language in parallel
-    const [dealsRes, notesRes, tagsRes, allTagsRes, languageRes] = await Promise.all([
-      supabase
-        .from("deals")
-        .select("*, stage:pipeline_stages(*)")
-        .eq("contact_id", contact.id)
-        .order("created_at", { ascending: false }),
-      supabase
-        .from("contact_notes")
-        .select("*")
-        .eq("contact_id", contact.id)
-        .order("created_at", { ascending: false }),
-      supabase
-        .from("contact_tags")
-        .select("id, tag_id, tags(*)")
-        .eq("contact_id", contact.id),
-      supabase.from("tags").select("*").order("name"),
-      supabase
-        .from("contacts")
-        .select("preferred_language")
-        .eq("id", contact.id)
-        .maybeSingle(),
-    ]);
-
-    if (languageRes.data) {
-      setLanguageOverride({
-        contactId: contact.id,
-        language: toPreferredLanguage(languageRes.data.preferred_language),
-      });
-    }
-    if (dealsRes.data) setDeals(dealsRes.data);
-    if (notesRes.data) setNotes(notesRes.data);
-    if (allTagsRes.data) setAllTags(allTagsRes.data as Tag[]);
-    if (tagsRes.data) {
-      const mapped = tagsRes.data
-        .filter((ct: Record<string, unknown>) => ct.tags)
-        .map((ct: Record<string, unknown>) => ({
-          ...(ct.tags as Tag),
-          contact_tag_id: ct.id as string,
-        }));
-      setTags(mapped);
+      if (contactRes.contact) {
+        setLanguageOverride({
+          contactId: targetId,
+          language: toPreferredLanguage(contactRes.contact.preferred_language),
+        });
+      }
+      setDeals(contactRes.deals ?? []);
+      setNotes(contactRes.notes ?? []);
+      setAllTags(allTagsRes.tags ?? []);
+      setTags(contactRes.tags ?? []);
+    } catch (error) {
+      console.error("Failed to fetch contact sidebar data:", error);
     }
   }, [contact]);
 
@@ -160,12 +140,10 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
       setLanguageOverride({ contactId: contact.id, language });
       setSavingLanguage(true);
       try {
-        const supabase = createClient();
-        const { error } = await supabase
-          .from("contacts")
-          .update({ preferred_language: language })
-          .eq("id", contact.id);
-        if (error) throw new Error(error.message);
+        await apiFetch(`/api/contacts/${contact.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ preferred_language: language }),
+        });
         toast.success(
           tSidebar("languageUpdated", {
             language: LANGUAGE_META[language].nativeName,
@@ -200,28 +178,24 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
     if (!accountId) return;
     setAddingNote(true);
 
-    const supabase = createClient();
-    const {
-      data: { session },
-    } = await supabase.auth.getSession();
-    const user = session?.user;
-
-    const { data, error } = await supabase
-      .from("contact_notes")
-      .insert({
-        contact_id: contact.id,
-        account_id: accountId,
-        user_id: user?.id,
-        note_text: newNote.trim(),
-      })
-      .select()
-      .single();
-
-    if (!error && data) {
-      setNotes((prev) => [data, ...prev]);
-      setNewNote("");
+    try {
+      const data = await apiFetch<{ note?: ContactNote }>(
+        `/api/contacts/${contact.id}/notes`,
+        {
+          method: "POST",
+          body: JSON.stringify({ note_text: newNote.trim() }),
+        },
+      );
+      if (data.note) {
+        setNotes((prev) => [data.note!, ...prev]);
+        setNewNote("");
+      }
+    } catch (error) {
+      console.error("Failed to add note:", error);
+      toast.error(error instanceof Error ? error.message : "Failed to add note");
+    } finally {
+      setAddingNote(false);
     }
-    setAddingNote(false);
   }, [contact, newNote, accountId]);
 
   if (!contact) {

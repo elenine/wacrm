@@ -14,7 +14,6 @@
 // is versioned and shouldn't inherit internal wording changes.
 // ============================================================
 
-import { NextResponse } from 'next/server';
 import type { RateLimitResult } from '@/lib/rate-limit';
 
 export type ApiErrorCode =
@@ -83,8 +82,8 @@ export function rateLimited(result: RateLimitResult): ApiError {
 }
 
 /** Success envelope: `{ data: <payload> }`. */
-export function ok<T>(data: T, status = 200): NextResponse {
-  return NextResponse.json({ data }, { status });
+export function ok<T>(data: T, status = 200): Response {
+  return Response.json({ data }, { status });
 }
 
 /**
@@ -93,8 +92,8 @@ export function ok<T>(data: T, status = 200): NextResponse {
  * `next_cursor` is an opaque string to pass back as `?cursor=`, or
  * `null` on the last page. See `src/lib/api/v1/pagination.ts`.
  */
-export function okList<T>(items: T[], nextCursor: string | null): NextResponse {
-  return NextResponse.json({ data: items, meta: { next_cursor: nextCursor } });
+export function okList<T>(items: T[], nextCursor: string | null): Response {
+  return Response.json({ data: items, meta: { next_cursor: nextCursor } });
 }
 
 /**
@@ -110,8 +109,8 @@ export function fail(
   message: string,
   status: number,
   headers?: Record<string, string>
-): NextResponse {
-  return NextResponse.json({ error: { code, message } }, { status, headers });
+): Response {
+  return Response.json({ error: { code, message } }, { status, headers });
 }
 
 /**
@@ -119,15 +118,15 @@ export function fail(
  * code/status/headers; anything else collapses to a generic 500 so we
  * never leak internal error text onto the public wire.
  */
-export function toApiErrorResponse(err: unknown): NextResponse {
+export function toApiErrorResponse(err: unknown): Response {
   if (err instanceof ApiError) {
-    return NextResponse.json(
+    return Response.json(
       { error: { code: err.code, message: err.message } },
       { status: err.status, headers: err.headers }
     );
   }
   console.error('[api/v1] uncategorized error:', err);
-  return NextResponse.json(
+  return Response.json(
     { error: { code: 'internal', message: 'Internal server error' } },
     { status: 500 }
   );

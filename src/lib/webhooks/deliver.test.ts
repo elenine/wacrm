@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Db } from '@/db';
 
 vi.mock('@/lib/whatsapp/encryption', () => ({
   decrypt: (s: string) => s,
@@ -11,6 +11,14 @@ vi.mock('@/lib/webhooks/ssrf', () => ({
   isDeliverableUrl: vi.fn(async () => true),
 }));
 
+const recordWebhookFailureMock = vi.fn(
+  async (_db: unknown, _id: unknown, _max: unknown) => undefined
+);
+vi.mock('@/db/services/webhooks', () => ({
+  recordWebhookFailure: (db: unknown, id: unknown, max: unknown) =>
+    recordWebhookFailureMock(db, id, max),
+}));
+
 import { dispatchWebhookEvent, MAX_CONSECUTIVE_FAILURES } from './deliver';
 import { isDeliverableUrl } from './ssrf';
 
@@ -20,51 +28,38 @@ interface Row {
   secret: string;
 }
 interface Calls {
-  updates: { id: string; payload: Record<string, unknown> }[];
-  rpcs: { name: string; args: Record<string, unknown> }[];
+  updates: { payload: Record<string, unknown> }[];
 }
 
-function makeDb(rows: Row[], calls: Calls) {
-  const from = () => {
-    let mode: 'select' | 'update' = 'select';
-    let payload: Record<string, unknown> = {};
-    let id: string | null = null;
-    const b: Record<string, unknown> = {
-      select: () => b,
-      eq: (col: string, val: string) => {
-        if (col === 'id') id = val;
-        return b;
-      },
-      update: (p: Record<string, unknown>) => {
-        mode = 'update';
-        payload = p;
-        return b;
-      },
-      contains: () => Promise.resolve({ data: rows, error: null }),
-      then: (resolve: (v: unknown) => unknown) => {
-        if (mode === 'update' && id) calls.updates.push({ id, payload });
-        return resolve({ data: null, error: null });
-      },
-    };
-    return b;
-  };
-  const rpc = (name: string, args: Record<string, unknown>) => {
-    calls.rpcs.push({ name, args });
-    return Promise.resolve({ data: null, error: null });
-  };
-  return { from, rpc } as unknown as SupabaseClient;
+function makeDb(rows: Row[], calls: Calls): Db {
+  return {
+    select: () => ({
+      from: () => ({
+        where: () => Promise.resolve(rows),
+      }),
+    }),
+    update: () => ({
+      set: (payload: Record<string, unknown>) => ({
+        where: () => {
+          calls.updates.push({ payload });
+          return Promise.resolve([]);
+        },
+      }),
+    }),
+  } as unknown as Db;
 }
 
-const emptyCalls = (): Calls => ({ updates: [], rpcs: [] });
+const emptyCalls = (): Calls => ({ updates: [] });
 
 beforeEach(() => {
   vi.mocked(isDeliverableUrl).mockResolvedValue(true);
+  recordWebhookFailureMock.mockClear();
   vi.stubGlobal('fetch', vi.fn());
 });
 afterEach(() => vi.unstubAllGlobals());
 
 describe('dispatchWebhookEvent', () => {
-  it('signs + POSTs (no redirect follow) and resets failure_count on success', async () => {
+  it('signs + POSTs (no redirect follow) and resets failureCount on success', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 } as Response);
     vi.stubGlobal('fetch', fetchMock);
     const calls = emptyCalls();
@@ -84,25 +79,23 @@ describe('dispatchWebhookEvent', () => {
     expect(opts.headers['X-Wacrm-Signature']).toMatch(/^t=\d+,v1=[0-9a-f]{64}$/);
     // Payload carries a dedupe id.
     expect(JSON.parse(opts.body).id).toMatch(/[0-9a-f-]{36}/);
-    expect(calls.updates[0]).toMatchObject({ id: 'a', payload: { failure_count: 0 } });
-    expect(calls.rpcs).toHaveLength(0);
+    expect(calls.updates[0].payload).toMatchObject({ failureCount: 0 });
+    expect(recordWebhookFailureMock).not.toHaveBeenCalled();
   });
 
-  it('records an atomic failure (RPC) when the endpoint errors', async () => {
+  it('records an atomic failure when the endpoint errors', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 500 } as Response));
     const calls = emptyCalls();
+    const db = makeDb([{ id: 'b', url: 'https://b.test/hook', secret: 's2' }], calls);
 
     await dispatchWebhookEvent(
-      makeDb([{ id: 'b', url: 'https://b.test/hook', secret: 's2' }], calls),
+      db,
       'acct-1',
       'message.received',
       {}
     );
 
-    expect(calls.rpcs[0]).toEqual({
-      name: 'record_webhook_failure',
-      args: { endpoint_id: 'b', max_failures: MAX_CONSECUTIVE_FAILURES },
-    });
+    expect(recordWebhookFailureMock).toHaveBeenCalledWith(db, 'b', MAX_CONSECUTIVE_FAILURES);
     expect(calls.updates).toHaveLength(0);
   });
 
@@ -111,16 +104,17 @@ describe('dispatchWebhookEvent', () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     const calls = emptyCalls();
+    const db = makeDb([{ id: 'c', url: 'https://127.0.0.1/hook', secret: 's3' }], calls);
 
     await dispatchWebhookEvent(
-      makeDb([{ id: 'c', url: 'https://127.0.0.1/hook', secret: 's3' }], calls),
+      db,
       'acct-1',
       'message.received',
       {}
     );
 
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(calls.rpcs[0].name).toBe('record_webhook_failure');
+    expect(recordWebhookFailureMock).toHaveBeenCalledWith(db, 'c', MAX_CONSECUTIVE_FAILURES);
   });
 
   it('does nothing when no endpoints are subscribed', async () => {
@@ -129,7 +123,7 @@ describe('dispatchWebhookEvent', () => {
     const calls = emptyCalls();
     await dispatchWebhookEvent(makeDb([], calls), 'acct-1', 'message.received', {});
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(calls.rpcs).toHaveLength(0);
+    expect(recordWebhookFailureMock).not.toHaveBeenCalled();
     expect(calls.updates).toHaveLength(0);
   });
 });

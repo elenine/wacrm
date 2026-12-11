@@ -1,13 +1,12 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { and, desc, eq, isNotNull, lte, ne } from 'drizzle-orm';
+import type { Db } from '@/db';
+import { conversations, messages } from '@/db/schema';
+import { serializeMessage } from '@/db/serializers';
+import { publishRealtimeEvent } from '@/lib/realtime/publish';
 import { resolveWhatsAppConfig } from '@/lib/whatsapp/config-lookup';
 import { decrypt } from '@/lib/whatsapp/encryption';
 import { markMessageAsRead } from '@/lib/whatsapp/meta-api';
 
-/**
- * Meta only accepts read receipts for messages received within the
- * last 30 days. Older unread rows are marked read locally without
- * calling Meta so historical threads don't retry indefinitely.
- */
 export const READ_RECEIPT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 export type MarkReadResult =
@@ -21,40 +20,62 @@ export type MarkReadResult =
     };
 
 async function markCustomerMessagesReadLocally(
-  supabase: SupabaseClient,
+  db: Db,
+  accountId: string,
   conversationId: string,
-  upToCreatedAt: string,
+  upToCreatedAt: Date,
 ): Promise<string | null> {
-  const { error } = await supabase
-    .from('messages')
-    .update({ status: 'read' })
-    .eq('conversation_id', conversationId)
-    .eq('sender_type', 'customer')
-    .neq('status', 'read')
-    .lte('created_at', upToCreatedAt);
+  try {
+    const updated = await db
+      .update(messages)
+      .set({ status: 'read' })
+      .where(
+        and(
+          eq(messages.conversationId, conversationId),
+          eq(messages.senderType, 'customer'),
+          ne(messages.status, 'read'),
+          lte(messages.createdAt, upToCreatedAt),
+        ),
+      )
+      .returning();
 
-  return error ? error.message : null;
+    for (const row of updated) {
+      publishRealtimeEvent(accountId, {
+        table: 'messages',
+        eventType: 'UPDATE',
+        new: serializeMessage(row),
+        old: { id: row.id, conversation_id: row.conversationId },
+      });
+    }
+
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
 }
 
-/**
- * Send a WhatsApp Cloud API read receipt for the newest unread inbound
- * customer message in `conversationId` and mirror `status = 'read'`
- * onto all unread customer messages in that thread up to that timestamp.
- */
 export async function markConversationMessagesRead(
-  supabase: SupabaseClient,
+  db: Db,
   accountId: string,
   conversationId: string,
   nowMs = Date.now(),
 ): Promise<MarkReadResult> {
-  const { data: conversation, error: convError } = await supabase
-    .from('conversations')
-    .select('id, account_id, whatsapp_config_id')
-    .eq('id', conversationId)
-    .eq('account_id', accountId)
-    .maybeSingle();
+  const [conversation] = await db
+    .select({
+      id: conversations.id,
+      accountId: conversations.accountId,
+      whatsappConfigId: conversations.whatsappConfigId,
+    })
+    .from(conversations)
+    .where(
+      and(
+        eq(conversations.id, conversationId),
+        eq(conversations.accountId, accountId),
+      ),
+    )
+    .limit(1);
 
-  if (convError || !conversation) {
+  if (!conversation) {
     return {
       ok: false,
       marked: false,
@@ -63,37 +84,49 @@ export async function markConversationMessagesRead(
     };
   }
 
-  const { data: latestUnread, error: msgError } = await supabase
-    .from('messages')
-    .select('id, message_id, created_at')
-    .eq('conversation_id', conversation.id)
-    .eq('sender_type', 'customer')
-    .neq('status', 'read')
-    .not('message_id', 'is', null)
-    .order('created_at', { ascending: false })
-    .order('id', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (msgError) {
+  let latestUnread:
+    | { id: string; messageId: string | null; createdAt: Date | null }
+    | undefined;
+  try {
+    const rows = await db
+      .select({
+        id: messages.id,
+        messageId: messages.messageId,
+        createdAt: messages.createdAt,
+      })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.conversationId, conversation.id),
+          eq(messages.senderType, 'customer'),
+          ne(messages.status, 'read'),
+          isNotNull(messages.messageId),
+        ),
+      )
+      .orderBy(desc(messages.createdAt), desc(messages.id))
+      .limit(1);
+    latestUnread = rows[0];
+  } catch (err) {
     return {
       ok: false,
       marked: false,
       reason: 'db_error',
-      error: msgError.message,
+      error: err instanceof Error ? err.message : String(err),
     };
   }
 
-  if (!latestUnread?.message_id) {
+  if (!latestUnread?.messageId) {
     return { ok: true, marked: false, reason: 'no_unread' };
   }
 
-  const createdAtMs = Date.parse(latestUnread.created_at);
+  const upToDate = latestUnread.createdAt ?? new Date(nowMs);
+  const createdAtMs = upToDate.getTime();
   if (Number.isFinite(createdAtMs) && nowMs - createdAtMs > READ_RECEIPT_MAX_AGE_MS) {
     const localErr = await markCustomerMessagesReadLocally(
-      supabase,
+      db,
+      accountId,
       conversation.id,
-      latestUnread.created_at,
+      upToDate,
     );
     if (localErr) {
       console.warn('[whatsapp/mark-read] expired local update failed:', localErr);
@@ -101,13 +134,8 @@ export async function markConversationMessagesRead(
     return { ok: true, marked: false, reason: 'expired' };
   }
 
-  const { config, error: configError } = await resolveWhatsAppConfig<{
-    id?: string;
-    phone_number_id: string;
-    access_token: string;
-  }>(supabase, accountId, {
-    configId: (conversation as { whatsapp_config_id?: string | null }).whatsapp_config_id ?? null,
-    select: 'id, phone_number_id, access_token, is_default, created_at',
+  const { config, error: configError } = await resolveWhatsAppConfig(db, accountId, {
+    configId: conversation.whatsappConfigId ?? null,
   });
 
   if (configError || !config) {
@@ -130,7 +158,7 @@ export async function markConversationMessagesRead(
     await markMessageAsRead({
       phoneNumberId: config.phone_number_id,
       accessToken,
-      messageId: latestUnread.message_id,
+      messageId: latestUnread.messageId,
     });
   } catch (err) {
     return {
@@ -142,9 +170,10 @@ export async function markConversationMessagesRead(
   }
 
   const updateErr = await markCustomerMessagesReadLocally(
-    supabase,
+    db,
+    accountId,
     conversation.id,
-    latestUnread.created_at,
+    upToDate,
   );
   if (updateErr) {
     console.warn('[whatsapp/mark-read] DB status mirror failed:', updateErr);
@@ -153,6 +182,6 @@ export async function markConversationMessagesRead(
   return {
     ok: true,
     marked: true,
-    messageId: latestUnread.message_id,
+    messageId: latestUnread.messageId,
   };
 }

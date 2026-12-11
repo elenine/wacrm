@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { Sparkles, Hand, Undo2, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 import { useAuth } from "@/hooks/use-auth";
 import { fetchAiAccountStatus } from "@/lib/ai/account-status-cache";
 
@@ -74,7 +74,7 @@ export function AiThreadBanner({
           body: JSON.stringify({ paused, assign_to_me: paused }),
         });
         if (!res.ok) {
-          const j = await res.json().catch(() => ({}));
+          const j = (await res.json().catch(() => ({}))) as { error?: string };
           toast.error(j?.error ?? t("updateError"));
           return;
         }

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { getEnvValue } from '@/lib/env'
 
 /**
  * Verify the HMAC-SHA256 signature Meta attaches to webhook POSTs.
@@ -55,7 +56,7 @@ export function verifyMetaWebhookSignature(
   rawBody: string,
   signatureHeader: string | null,
 ): boolean {
-  const secrets = parseAppSecrets(process.env.META_APP_SECRET)
+  const secrets = parseAppSecrets(getEnvValue('META_APP_SECRET'))
   if (secrets.length === 0) {
     console.error(
       '[webhook] META_APP_SECRET is not set — rejecting request. ' +

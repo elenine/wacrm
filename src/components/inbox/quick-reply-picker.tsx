@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Loader2, MessageSquare, Zap } from "lucide-react";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 
 import {
   Dialog,
@@ -40,7 +40,9 @@ export function QuickReplyPicker({
     void (async () => {
       try {
         const res = await fetch("/api/quick-replies", { cache: "no-store" });
-        const data = await res.json().catch(() => ({}));
+        const data = (await res.json().catch(() => ({}))) as {
+          quick_replies?: QuickReply[];
+        };
         if (!cancelled && res.ok) {
           setItems((data.quick_replies as QuickReply[]) ?? []);
         }

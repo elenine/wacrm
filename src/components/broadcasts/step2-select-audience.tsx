@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import { createClient } from '@/lib/supabase/client';
+import { apiFetch } from '@/lib/api-client';
+import { fetchAccountTags } from '@/lib/settings/account-catalog';
 import { countAudience } from '@/lib/broadcast-audience';
 import { parseBroadcastCsv } from '@/lib/broadcast-csv';
 import { CustomField, Tag } from '@/types';
@@ -18,7 +19,7 @@ import {
   ArrowLeft,
   X,
 } from 'lucide-react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from "use-intl";
 
 type AudienceType = 'all' | 'tags' | 'custom_field' | 'csv';
 type CustomFieldOperator = 'is' | 'is_not' | 'contains';
@@ -109,36 +110,45 @@ export function Step2SelectAudience({
   // Tags are used both by the primary "Filter by Tags" audience type
   // AND by the exclude-list below — so always load once on mount.
   useEffect(() => {
+    let cancelled = false;
     async function fetchTags() {
       setLoadingTags(true);
       try {
-        const supabase = createClient();
-        const { data } = await supabase.from('tags').select('*').order('name');
-        setTags(data ?? []);
+        const list = await fetchAccountTags();
+        if (!cancelled) setTags(list);
+      } catch {
+        if (!cancelled) setTags([]);
       } finally {
-        setLoadingTags(false);
+        if (!cancelled) setLoadingTags(false);
       }
     }
-    fetchTags();
+    void fetchTags();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Lazy-load custom fields only when that audience type is active.
   useEffect(() => {
     if (audience.type !== 'custom_field') return;
+    let cancelled = false;
     async function fetchFields() {
       setLoadingFields(true);
       try {
-        const supabase = createClient();
-        const { data } = await supabase
-          .from('custom_fields')
-          .select('*')
-          .order('field_name');
-        setCustomFields(data ?? []);
+        const res = await apiFetch<{ custom_fields: CustomField[] }>(
+          '/api/custom-fields',
+        );
+        if (!cancelled) setCustomFields(res.custom_fields ?? []);
+      } catch {
+        if (!cancelled) setCustomFields([]);
       } finally {
-        setLoadingFields(false);
+        if (!cancelled) setLoadingFields(false);
       }
     }
-    fetchFields();
+    void fetchFields();
+    return () => {
+      cancelled = true;
+    };
   }, [audience.type]);
 
   const estimateSeq = useRef(0);
@@ -147,7 +157,7 @@ export function Step2SelectAudience({
     setLoadingCount(true);
     let count: number | null;
     try {
-      count = await countAudience(createClient(), {
+      count = await countAudience({
         type: audience.type,
         tagIds: audience.tagIds,
         customField: audience.customField,
@@ -169,7 +179,13 @@ export function Step2SelectAudience({
   ]);
 
   useEffect(() => {
-    fetchEstimatedCount();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) void fetchEstimatedCount();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [fetchEstimatedCount]);
 
   async function handleCsvChange(e: React.ChangeEvent<HTMLInputElement>) {

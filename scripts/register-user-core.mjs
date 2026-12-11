@@ -1,6 +1,18 @@
+import { randomBytes, scrypt as scryptCallback } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import process from "node:process";
 import { parseArgs } from "node:util";
+import { Pool } from "@neondatabase/serverless";
+import { and, asc, eq, isNull } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/neon-serverless";
+import {
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+} from "drizzle-orm/pg-core";
 
 export const ASSIGNABLE_ROLES = ["admin", "agent", "viewer"];
 export const MIN_PASSWORD_LENGTH = 6;
@@ -8,21 +20,72 @@ export const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+const SCRYPT_N = 16384;
+const SCRYPT_R = 8;
+const SCRYPT_P = 1;
+const SCRYPT_KEY_LEN = 64;
+const SCRYPT_SALT_BYTES = 16;
+
+const accountRoleEnum = pgEnum("account_role_enum", [
+  "owner",
+  "admin",
+  "agent",
+  "viewer",
+]);
+
+const usersTable = pgTable("users", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  email: text("email").notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+});
+
+const sessionsTable = pgTable("sessions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+});
+
+const accountsTable = pgTable("accounts", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  name: text("name").notNull(),
+  ownerUserId: uuid("owner_user_id").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .defaultNow()
+    .notNull(),
+});
+
+const profilesTable = pgTable("profiles", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull().unique(),
+  fullName: text("full_name").notNull(),
+  email: text("email").notNull(),
+  accountId: uuid("account_id").notNull(),
+  accountRole: accountRoleEnum("account_role").notNull(),
+});
+
 export const USAGE_TEXT = `Usage: pnpm register-user [options]
 
-Provision a pre-confirmed user in Supabase Auth and assign them to an
-organization account. Prompts interactively for any missing fields when
-run in a terminal.
+Provision a pre-confirmed user in Neon Postgres and assign them to an
+organization account, or reset an existing user's password. Prompts
+interactively for any missing fields when run in a terminal.
 
 Options:
   -e, --email <email>         User email address (required non-interactively)
-  -p, --password <password>   Initial password, min 6 chars (required non-interactively)
-  -n, --name <full name>      User full name (required non-interactively)
+  -p, --password <password>   Password, min 6 chars (required non-interactively)
+  -n, --name <full name>      User full name (required non-interactively for registration)
   -a, --account <uuid>        Existing organization account UUID to join
       --account-name <name>   Organization name (only when creating a new account)
   -r, --role <role>           Role when joining --account: admin | agent | viewer
                               (default: agent; "owner" is not allowed)
       --list-accounts         List existing organization accounts and exit
+      --reset-password        Reset an existing user's password and revoke active sessions
   -h, --help                  Show this help message
 
 Examples:
@@ -37,6 +100,9 @@ Examples:
 
   # Add an agent to an existing organization account
   pnpm register-user --name "Alex Lee" --email alex@org.com --password "secretpass" --account <account-uuid> --role agent
+
+  # Reset an existing user's password
+  pnpm register-user --reset-password --email jane@org.com --password "newsecretpass"
 `;
 
 /**
@@ -67,6 +133,7 @@ export function parseRegisterArgs(argv) {
       "account-name": { type: "string" },
       role: { type: "string", short: "r" },
       "list-accounts": { type: "boolean", default: false },
+      "reset-password": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -79,8 +146,38 @@ export function parseRegisterArgs(argv) {
     accountName: values["account-name"],
     role: values.role,
     listAccounts: Boolean(values["list-accounts"]),
+    resetPassword: Boolean(values["reset-password"]),
     help: Boolean(values.help),
   };
+}
+
+/**
+ * Hash a plaintext password with `node:crypto` `scrypt` in the exact format
+ * expected by `src/lib/auth/password.ts`: `scrypt$N$r$p$<saltHex>$<hashHex>`.
+ */
+export async function hashPassword(password) {
+  if (typeof password !== "string" || password.length === 0) {
+    throw new Error("Password cannot be empty.");
+  }
+  const salt = randomBytes(SCRYPT_SALT_BYTES);
+  const derived = await new Promise((resolve, reject) => {
+    scryptCallback(
+      password,
+      salt,
+      SCRYPT_KEY_LEN,
+      {
+        N: SCRYPT_N,
+        r: SCRYPT_R,
+        p: SCRYPT_P,
+        maxmem: 32 * 1024 * 1024,
+      },
+      (err, derivedKey) => {
+        if (err) reject(err);
+        else resolve(derivedKey);
+      },
+    );
+  });
+  return `scrypt$${SCRYPT_N}$${SCRYPT_R}$${SCRYPT_P}$${salt.toString("hex")}$${derived.toString("hex")}`;
 }
 
 export function validateRegistrationInput(input) {
@@ -162,165 +259,185 @@ export function validateRegistrationInput(input) {
   };
 }
 
-export async function listAccounts(adminClient) {
-  const { data, error } = await adminClient
-    .from("accounts")
-    .select("id, name, owner_user_id, created_at")
-    .order("created_at", { ascending: true });
-
-  if (error) {
-    throw new Error(`Failed to list accounts: ${error.message}`);
+export function validateResetPasswordInput(input) {
+  const email =
+    typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
+  if (!EMAIL_RE.test(email)) {
+    throw new Error("A valid email address is required (--email).");
   }
-  return data ?? [];
+  const password = typeof input.password === "string" ? input.password : "";
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    throw new Error(
+      `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`,
+    );
+  }
+  return { email, password };
+}
+
+export function createNeonDb(databaseUrl) {
+  const pool = new Pool({ connectionString: databaseUrl });
+  const db = drizzle(pool);
+  return { db, pool };
+}
+
+export async function listAccounts(db) {
+  const rows = await db
+    .select({
+      id: accountsTable.id,
+      name: accountsTable.name,
+      ownerUserId: accountsTable.ownerUserId,
+      createdAt: accountsTable.createdAt,
+    })
+    .from(accountsTable)
+    .orderBy(asc(accountsTable.createdAt));
+
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    owner_user_id: row.ownerUserId,
+    created_at:
+      row.createdAt instanceof Date
+        ? row.createdAt.toISOString()
+        : String(row.createdAt),
+  }));
 }
 
 /**
- * Provisions a pre-confirmed Supabase Auth user and either creates a new
+ * Provisions a pre-confirmed user in Neon Postgres and either creates a new
  * organization account (owner) or attaches them to an existing account.
  */
-export async function registerUser(adminClient, rawInput, options = {}) {
-  const warn = options.warn ?? ((message) => console.warn(message));
+export async function registerUser(db, rawInput) {
   const input = validateRegistrationInput(rawInput);
+  const passwordHash = await hashPassword(input.password);
 
-  let targetAccount = null;
-  if (input.accountId) {
-    const { data, error } = await adminClient
-      .from("accounts")
-      .select("id, name")
-      .eq("id", input.accountId)
-      .maybeSingle();
+  return db.transaction(async (tx) => {
+    const [existingUser] = await tx
+      .select({ id: usersTable.id })
+      .from(usersTable)
+      .where(eq(usersTable.email, input.email))
+      .limit(1);
 
-    if (error) {
-      throw new Error(`Failed to verify target account: ${error.message}`);
+    if (existingUser) {
+      throw new Error(`A user with email ${input.email} already exists.`);
     }
-    if (!data) {
-      throw new Error(`Account not found: ${input.accountId}`);
-    }
-    targetAccount = data;
-  }
 
-  const { data: created, error: createError } =
-    await adminClient.auth.admin.createUser({
+    let targetAccount = null;
+    if (input.accountId) {
+      const [found] = await tx
+        .select({ id: accountsTable.id, name: accountsTable.name })
+        .from(accountsTable)
+        .where(eq(accountsTable.id, input.accountId))
+        .limit(1);
+
+      if (!found) {
+        throw new Error(`Account not found: ${input.accountId}`);
+      }
+      targetAccount = found;
+    }
+
+    const [createdUser] = await tx
+      .insert(usersTable)
+      .values({
+        email: input.email,
+        passwordHash,
+        emailVerifiedAt: new Date(),
+      })
+      .returning({ id: usersTable.id });
+
+    if (!createdUser) {
+      throw new Error("Failed to insert user row.");
+    }
+
+    if (targetAccount) {
+      await tx.insert(profilesTable).values({
+        userId: createdUser.id,
+        fullName: input.fullName,
+        email: input.email,
+        accountId: targetAccount.id,
+        accountRole: input.role,
+      });
+
+      return {
+        userId: createdUser.id,
+        email: input.email,
+        fullName: input.fullName,
+        accountId: targetAccount.id,
+        accountName: targetAccount.name,
+        role: input.role,
+      };
+    }
+
+    const finalAccountName = input.accountName || input.fullName || input.email;
+    const [createdAccount] = await tx
+      .insert(accountsTable)
+      .values({
+        name: finalAccountName,
+        ownerUserId: createdUser.id,
+      })
+      .returning({ id: accountsTable.id, name: accountsTable.name });
+
+    if (!createdAccount) {
+      throw new Error("Failed to create organization account.");
+    }
+
+    await tx.insert(profilesTable).values({
+      userId: createdUser.id,
+      fullName: input.fullName,
       email: input.email,
-      password: input.password,
-      email_confirm: true,
-      user_metadata: {
-        full_name: input.fullName,
-      },
+      accountId: createdAccount.id,
+      accountRole: "owner",
     });
 
-  if (createError || !created?.user) {
-    throw new Error(
-      `Failed to create user: ${createError?.message ?? "Unknown error"}`,
-    );
-  }
+    return {
+      userId: createdUser.id,
+      email: input.email,
+      fullName: input.fullName,
+      accountId: createdAccount.id,
+      accountName: createdAccount.name,
+      role: "owner",
+    };
+  });
+}
 
-  const user = created.user;
+/**
+ * Updates an existing user's `password_hash` and revokes all of their active
+ * sessions so stolen or old sessions cannot continue using the account.
+ */
+export async function resetUserPassword(db, rawInput) {
+  const input = validateResetPasswordInput(rawInput);
+  const passwordHash = await hashPassword(input.password);
 
-  const { data: profile, error: profileReadError } = await adminClient
-    .from("profiles")
-    .select("account_id, account_role")
-    .eq("user_id", user.id)
-    .maybeSingle();
+  return db.transaction(async (tx) => {
+    const [user] = await tx
+      .select({ id: usersTable.id, email: usersTable.email })
+      .from(usersTable)
+      .where(eq(usersTable.email, input.email))
+      .limit(1);
 
-  const personalAccountId = profile?.account_id ?? null;
-
-  const rollback = async (reason) => {
-    const rollbackNotes = [];
-    // accounts.owner_user_id references auth.users(id) ON DELETE RESTRICT,
-    // so the temporary personal account must be deleted before deleteUser().
-    if (personalAccountId && personalAccountId !== input.accountId) {
-      const { error: accDelErr } = await adminClient
-        .from("accounts")
-        .delete()
-        .eq("id", personalAccountId)
-        .eq("owner_user_id", user.id);
-      if (accDelErr) {
-        rollbackNotes.push(
-          `temp account cleanup failed: ${accDelErr.message}`,
-        );
-      }
-    }
-    const { error: userDelErr } = await adminClient.auth.admin.deleteUser(
-      user.id,
-    );
-    if (userDelErr) {
-      rollbackNotes.push(`auth user delete failed: ${userDelErr.message}`);
-    }
-    const suffix =
-      rollbackNotes.length > 0
-        ? ` (rollback warnings: ${rollbackNotes.join("; ")})`
-        : "";
-    throw new Error(`${reason}${suffix}`);
-  };
-
-  if (profileReadError || !profile || !personalAccountId) {
-    const detail = profileReadError
-      ? profileReadError.message
-      : "handle_new_user() did not create a profile/account row.";
-    await rollback(`Failed to read provisioned profile: ${detail}`);
-  }
-
-  if (input.accountId && targetAccount) {
-    const { error: updateProfileError } = await adminClient
-      .from("profiles")
-      .update({
-        account_id: input.accountId,
-        account_role: input.role,
-      })
-      .eq("user_id", user.id);
-
-    if (updateProfileError) {
-      await rollback(
-        `Failed to assign user to account ${input.accountId}: ${updateProfileError.message}`,
-      );
+    if (!user) {
+      throw new Error(`User not found: ${input.email}`);
     }
 
-    if (personalAccountId !== input.accountId) {
-      const { error: cleanupError } = await adminClient
-        .from("accounts")
-        .delete()
-        .eq("id", personalAccountId)
-        .eq("owner_user_id", user.id);
+    await tx
+      .update(usersTable)
+      .set({ passwordHash })
+      .where(eq(usersTable.id, user.id));
 
-      if (cleanupError) {
-        warn(
-          `Warning: user moved to ${input.accountId}, but temporary account ${personalAccountId} could not be deleted: ${cleanupError.message}`,
-        );
-      }
-    }
+    const revoked = await tx
+      .update(sessionsTable)
+      .set({ revokedAt: new Date() })
+      .where(
+        and(
+          eq(sessionsTable.userId, user.id),
+          isNull(sessionsTable.revokedAt),
+        ),
+      )
+      .returning({ id: sessionsTable.id });
 
     return {
       userId: user.id,
-      email: input.email,
-      fullName: input.fullName,
-      accountId: targetAccount.id,
-      accountName: targetAccount.name,
-      role: input.role,
+      email: user.email,
+      revokedSessions: revoked.length,
     };
-  }
-
-  let finalAccountName = input.fullName || input.email;
-  if (input.accountName) {
-    const { error: renameError } = await adminClient
-      .from("accounts")
-      .update({ name: input.accountName })
-      .eq("id", personalAccountId);
-
-    if (renameError) {
-      await rollback(
-        `Failed to set organization account name: ${renameError.message}`,
-      );
-    }
-    finalAccountName = input.accountName;
-  }
-
-  return {
-    userId: user.id,
-    email: input.email,
-    fullName: input.fullName,
-    accountId: personalAccountId,
-    accountName: finalAccountName,
-    role: "owner",
-  };
+  });
 }

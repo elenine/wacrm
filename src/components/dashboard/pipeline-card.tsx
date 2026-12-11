@@ -1,9 +1,9 @@
 'use client'
 
-import Link from 'next/link'
+import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { AlertTriangle, GitBranch } from 'lucide-react'
-import { useFormatter, useTranslations } from 'next-intl'
+import { useFormatter, useTranslations } from "use-intl"
 
 import { buttonVariants } from '@/components/ui/button'
 import {
@@ -61,7 +61,7 @@ export function PipelineCard({
               </SelectContent>
             </Select>
           ) : (
-            <Link href="/pipelines" className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
+            <Link to="/pipelines" className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
               {t('link')}
             </Link>
           )}
@@ -117,7 +117,7 @@ export function PipelineCard({
             </div>
             {stats && stats.idleDeals > 0 ? (
               <Link
-                href="/pipelines"
+                to="/pipelines"
                 className="flex items-center gap-1.5 text-status-serious hover:underline"
               >
                 <AlertTriangle className="size-3.5" aria-hidden />

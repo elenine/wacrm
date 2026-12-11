@@ -9,12 +9,14 @@ import { beforeEach, describe, it, expect, vi } from "vitest";
 // the pure-helper tests are unaffected — they never touch either.
 // ============================================================
 
+import { flowNodes, flowRunEvents, flowRuns, flows } from "@/db/schema";
+
 const h = vi.hoisted(() => ({
   state: {
     /** Rows loadActiveRunForContact sees. */
     activeRuns: [] as Record<string, unknown>[],
-    flows: [] as unknown[],
-    nodes: [] as unknown[],
+    flows: [] as Record<string, unknown>[],
+    nodes: [] as Record<string, unknown>[],
     /** flow_run_events INSERTs (what logEvent wrote). */
     events: [] as Record<string, unknown>[],
     /** Every UPDATE, by table. */
@@ -32,50 +34,129 @@ const h = vi.hoisted(() => ({
   >(async () => ({ whatsapp_message_id: "wamid.4" })),
 }));
 
-vi.mock("./admin-client", () => {
-  function rows(table: string): unknown[] {
-    if (table === "flow_runs") return h.state.activeRuns;
-    if (table === "flows") return h.state.flows;
-    if (table === "flow_nodes") return h.state.nodes;
+function toDate(v: unknown): Date {
+  return v instanceof Date ? v : new Date(String(v ?? "2026-01-01T00:00:00Z"));
+}
+
+function toDbFlow(r: Record<string, unknown>) {
+  return {
+    id: r.id,
+    userId: r.user_id ?? "u-1",
+    accountId: r.account_id ?? "acct-1",
+    name: r.name ?? "Flow",
+    description: r.description ?? null,
+    status: r.status ?? "active",
+    triggerType: r.trigger_type ?? "manual",
+    triggerConfig: r.trigger_config ?? {},
+    entryNodeId: r.entry_node_id ?? null,
+    fallbackPolicy: r.fallback_policy ?? {},
+    executionCount: r.execution_count ?? 0,
+    lastExecutedAt: r.last_executed_at ? toDate(r.last_executed_at) : null,
+    createdAt: toDate(r.created_at),
+    updatedAt: toDate(r.updated_at ?? r.created_at),
+  };
+}
+
+function toDbNode(r: Record<string, unknown>) {
+  return {
+    id: r.id ?? "n-1",
+    flowId: r.flow_id,
+    nodeKey: r.node_key,
+    nodeType: r.node_type,
+    config: r.config ?? {},
+    positionX: r.position_x ?? 0,
+    positionY: r.position_y ?? 0,
+    createdAt: toDate(r.created_at),
+  };
+}
+
+function toDbRun(r: Record<string, unknown>) {
+  return {
+    id: r.id ?? "run-1",
+    flowId: r.flow_id ?? r.flowId,
+    userId: r.user_id ?? r.userId ?? "u-1",
+    accountId: r.account_id ?? r.accountId ?? "acct-1",
+    contactId: r.contact_id ?? r.contactId ?? null,
+    conversationId: r.conversation_id ?? r.conversationId ?? null,
+    status: r.status ?? "active",
+    currentNodeKey: r.current_node_key ?? r.currentNodeKey ?? null,
+    lastPromptMessageId: r.last_prompt_message_id ?? r.lastPromptMessageId ?? null,
+    vars: r.vars ?? {},
+    repromptCount: r.reprompt_count ?? r.repromptCount ?? 0,
+    transitionSeq: r.transition_seq ?? r.transitionSeq ?? 0,
+    startedAt: toDate(r.started_at ?? r.startedAt),
+    lastAdvancedAt: toDate(r.last_advanced_at ?? r.lastAdvancedAt),
+    endedAt: (r.ended_at ?? r.endedAt) ? toDate(r.ended_at ?? r.endedAt) : null,
+    endReason: r.end_reason ?? r.endReason ?? null,
+  };
+}
+
+function toSnakeUpdate(row: Record<string, unknown>) {
+  const out: Record<string, unknown> = { ...row };
+  if ("currentNodeKey" in row) out.current_node_key = row.currentNodeKey;
+  if ("endReason" in row) out.end_reason = row.endReason;
+  if ("repromptCount" in row) out.reprompt_count = row.repromptCount;
+  if ("transitionSeq" in row) out.transition_seq = row.transitionSeq;
+  return out;
+}
+
+vi.mock("@/db/services/flows", () => ({
+  incrementFlowExecutionCount: vi.fn(async () => undefined),
+}));
+
+vi.mock("@/db", () => {
+  function rows(table: unknown): unknown[] {
+    if (table === flowRuns) return h.state.activeRuns.map(toDbRun);
+    if (table === flows) return h.state.flows.map(toDbFlow);
+    if (table === flowNodes) return h.state.nodes.map(toDbNode);
     return [];
   }
 
-  function builder(table: string) {
-    const b: Record<string, unknown> = {
-      select: () => b,
-      eq: () => b,
-      is: () => b,
-      in: () => b,
-      filter: () => b,
-      order: () => b,
-      limit: () => b,
-      update: (row: Record<string, unknown>) => {
-        h.state.updates.push({ table, row });
-        return b;
-      },
-      insert: (row: Record<string, unknown>) => {
-        if (table === "flow_run_events") h.state.events.push(row);
-        return b;
-      },
-      maybeSingle: async () => ({ data: rows(table)[0] ?? null, error: null }),
-      single: async () => ({ data: rows(table)[0] ?? null, error: null }),
-      then: (
-        resolve: (r: {
-          data: unknown[];
-          error: null;
-          count: number;
-        }) => unknown,
-      ) => resolve({ data: rows(table), error: null, count: 0 }),
+  function makeSelectChain(table: unknown) {
+    const chain = {
+      where: () => chain,
+      orderBy: () => chain,
+      limit: async () => rows(table),
+      then: (resolve: (r: unknown[]) => unknown) => resolve(rows(table)),
     };
-    return b;
+    return chain;
   }
 
-  return {
-    supabaseAdmin: () => ({
-      from: (t: string) => builder(t),
-      rpc: () => Promise.resolve({ error: null }),
+  const fakeDb = {
+    select: () => ({
+      from: (table: unknown) => makeSelectChain(table),
+    }),
+    update: (table: unknown) => ({
+      set: (row: Record<string, unknown>) => {
+        const tableName = table === flowRuns ? "flow_runs" : "other";
+        h.state.updates.push({ table: tableName, row: toSnakeUpdate(row) });
+        return {
+          where: () => ({
+            returning: async () => [{ id: "run-1" }],
+            then: (resolve: (r: unknown[]) => unknown) => resolve([]),
+          }),
+        };
+      },
+    }),
+    insert: (table: unknown) => ({
+      values: (row: Record<string, unknown>) => {
+        if (table === flowRunEvents) {
+          h.state.events.push({
+            flow_run_id: row.flowRunId,
+            event_type: row.eventType,
+            node_key: row.nodeKey ?? null,
+            payload: row.payload ?? {},
+          });
+        }
+        return {
+          returning: async () => (table === flowRuns ? [toDbRun(row)] : []),
+          then: (resolve: (r: unknown[]) => unknown) => resolve([]),
+        };
+      },
     }),
   };
+
+  return { getDb: () => fakeDb };
 });
 
 vi.mock("./meta-send", () => ({

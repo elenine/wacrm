@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { Coins, Loader2 } from "lucide-react";
 
-import { createClient } from "@/lib/supabase/client";
+import { apiFetch } from "@/lib/api-client";
 import { useAuth } from "@/hooks/use-auth";
 import { CURRENCIES } from "@/lib/currency";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,7 @@ import {
   CardTitle,
   CardDescription,
 } from "@/components/ui/card";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 import { SettingsPanelHead } from "./settings-panel-head";
 
 /**
@@ -29,7 +29,6 @@ import { SettingsPanelHead } from "./settings-panel-head";
  * admins+, so non-admins see a disabled, read-only control.
  */
 export function DealsSettings() {
-  const supabase = createClient();
   const {
     accountId,
     defaultCurrency,
@@ -38,35 +37,31 @@ export function DealsSettings() {
     refreshProfile,
   } = useAuth();
 
-  const [selected, setSelected] = useState(defaultCurrency);
+  const [draftCurrency, setDraftCurrency] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const t = useTranslations("Settings.deals");
 
-  // Keep the select in sync once the profile (and its account default)
-  // resolves, and after a save round-trips through refreshProfile.
-  useEffect(() => {
-    setSelected(defaultCurrency);
-  }, [defaultCurrency]);
-
+  const selected = draftCurrency ?? defaultCurrency;
   const dirty = selected !== defaultCurrency;
 
   async function handleSave() {
     if (!accountId || !dirty) return;
     setSaving(true);
-    const { error } = await supabase
-      .from("accounts")
-      .update({ default_currency: selected })
-      .eq("id", accountId);
-    if (error) {
+    try {
+      await apiFetch("/api/account", {
+        method: "PATCH",
+        body: JSON.stringify({ default_currency: selected }),
+      });
+      // Pull the new value back into the auth context so the deal form
+      // and every total pick it up without a full reload.
+      await refreshProfile();
+      setDraftCurrency(null);
+      toast.success(t("saveSuccess"));
+    } catch {
       toast.error(t("saveFailed"));
+    } finally {
       setSaving(false);
-      return;
     }
-    // Pull the new value back into the auth context so the deal form
-    // and every total pick it up without a full reload.
-    await refreshProfile();
-    setSaving(false);
-    toast.success(t("saveSuccess"));
   }
 
   return (
@@ -90,7 +85,7 @@ export function DealsSettings() {
             <Label className="text-muted-foreground">{t("currencyLabel")}</Label>
             <select
               value={selected}
-              onChange={(e) => setSelected(e.target.value)}
+              onChange={(e) => setDraftCurrency(e.target.value)}
               disabled={!canEditSettings || profileLoading}
               className="h-9 w-full rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary focus:ring-1 focus:ring-primary disabled:cursor-not-allowed disabled:opacity-60"
             >

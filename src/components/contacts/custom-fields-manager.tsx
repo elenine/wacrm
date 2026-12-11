@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { createClient } from '@/lib/supabase/client';
+import { apiFetch } from '@/lib/api-client';
 import { useAuth } from '@/hooks/use-auth';
 import { toast } from 'sonner';
 import type { CustomField } from '@/types';
@@ -15,7 +15,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Loader2, Plus, Trash2 } from 'lucide-react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from 'use-intl';
 
 interface CustomFieldsManagerProps {
   open: boolean;
@@ -52,12 +52,11 @@ export function CustomFieldsManager({
  * Create / rename / delete account-wide custom contact field definitions.
  * Per-contact values are edited elsewhere (contact detail → Custom Fields);
  * this only manages the field catalogue. Admin+ gated by the caller — the
- * `custom_fields` RLS also rejects non-admin writes as defense in depth.
+ * server API also rejects non-admin writes as defense in depth.
  */
 export function CustomFieldsPanel() {
   const t = useTranslations('Contacts.customFields');
-  const supabase = createClient();
-  const { user, accountId } = useAuth();
+  const { accountId } = useAuth();
 
   const [fields, setFields] = useState<CustomField[]>([]);
   const [loading, setLoading] = useState(true);
@@ -68,36 +67,41 @@ export function CustomFieldsPanel() {
   const fetchFields = useCallback(async () => {
     if (!accountId) return;
     setLoading(true);
-    const { data } = await supabase
-      .from('custom_fields')
-      .select('*')
-      .order('field_name');
-    setFields((data as CustomField[] | null) ?? []);
-    setLoading(false);
-  }, [supabase, accountId]);
-
-  // Load the field list on mount once the account is known. The setters
-  // inside fetchFields run after the Supabase await — not synchronously in
-  // the effect body — so the cascade the lint rule warns about doesn't apply.
-  useEffect(() => {
-    if (accountId) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      fetchFields();
+    try {
+      const res = await apiFetch<{ custom_fields: CustomField[] }>(
+        '/api/custom-fields',
+      );
+      setFields(res.custom_fields ?? []);
+    } catch {
+      setFields([]);
+    } finally {
+      setLoading(false);
     }
+  }, [accountId]);
+
+  useEffect(() => {
+    if (!accountId) return;
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (active) void fetchFields();
+    });
+    return () => {
+      active = false;
+    };
   }, [accountId, fetchFields]);
 
   /** Case-insensitive name clash within the loaded list. */
   function isDuplicate(name: string, exceptId?: string): boolean {
     const lower = name.toLowerCase();
     return fields.some(
-      (f) => f.id !== exceptId && f.field_name.toLowerCase() === lower
+      (f) => f.id !== exceptId && f.field_name.toLowerCase() === lower,
     );
   }
 
   async function handleCreate() {
     const name = newName.trim();
     if (!name) return;
-    if (!accountId || !user) {
+    if (!accountId) {
       toast.error(t('toastNoAccount'));
       return;
     }
@@ -107,28 +111,29 @@ export function CustomFieldsPanel() {
     }
 
     setCreating(true);
-    const { error } = await supabase.from('custom_fields').insert({
-      field_name: name,
-      field_type: 'text',
-      user_id: user.id,
-      account_id: accountId,
-    });
-    setCreating(false);
-
-    if (error) {
+    try {
+      await apiFetch('/api/custom-fields', {
+        method: 'POST',
+        body: JSON.stringify({
+          field_name: name,
+          field_type: 'text',
+        }),
+      });
+      toast.success(t('toastCreated', { name }));
+      setNewName('');
+      await fetchFields();
+    } catch {
       toast.error(t('toastCreateFailed'));
-      return;
+    } finally {
+      setCreating(false);
     }
-    toast.success(t('toastCreated', { name }));
-    setNewName('');
-    await fetchFields();
   }
 
   /** Returns true on success so the row can keep the new name, false so it
    *  reverts to the previous one. No-ops (blank / unchanged) count as success. */
   async function handleRename(
     field: CustomField,
-    nextName: string
+    nextName: string,
   ): Promise<boolean> {
     const name = nextName.trim();
     if (!name || name === field.field_name) return true;
@@ -137,39 +142,37 @@ export function CustomFieldsPanel() {
       return false;
     }
     setBusyId(field.id);
-    const { error } = await supabase
-      .from('custom_fields')
-      .update({ field_name: name })
-      .eq('id', field.id);
-    setBusyId(null);
-    if (error) {
+    try {
+      await apiFetch(`/api/custom-fields/${field.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ field_name: name }),
+      });
+      await fetchFields();
+      return true;
+    } catch {
       toast.error(t('toastRenameFailed'));
       return false;
+    } finally {
+      setBusyId(null);
     }
-    await fetchFields();
-    return true;
   }
 
   async function handleDelete(field: CustomField) {
-    if (
-      !window.confirm(
-        t('deleteConfirm', { name: field.field_name })
-      )
-    ) {
+    if (!window.confirm(t('deleteConfirm', { name: field.field_name }))) {
       return;
     }
     setBusyId(field.id);
-    const { error } = await supabase
-      .from('custom_fields')
-      .delete()
-      .eq('id', field.id);
-    setBusyId(null);
-    if (error) {
+    try {
+      await apiFetch(`/api/custom-fields/${field.id}`, {
+        method: 'DELETE',
+      });
+      toast.success(t('toastDeleted', { name: field.field_name }));
+      await fetchFields();
+    } catch {
       toast.error(t('toastDeleteFailed'));
-      return;
+    } finally {
+      setBusyId(null);
     }
-    toast.success(t('toastDeleted', { name: field.field_name }));
-    await fetchFields();
   }
 
   return (

@@ -53,8 +53,8 @@ export type RelativeTimeKey = 'never' | 'justNow' | 'minutesAgo' | 'hoursAgo' | 
 
 /**
  * Translator for the `Automations.relative` namespace. Typed loosely so
- * next-intl's `useTranslations("Automations.relative")` result can be
- * passed straight in without this module importing React or next-intl.
+ * use-intl's `useTranslations("Automations.relative")` result can be
+ * passed straight in without this module importing React or use-intl.
  */
 export type RelativeTimeTranslator = (key: RelativeTimeKey, values?: { n: number }) => string
 

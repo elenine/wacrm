@@ -1,5 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { FakeTables } from "./fake-db.test-helper";
+import type { SQL } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
+import {
+  conversations,
+  flowNodes,
+  flowRunEvents,
+  flowRuns,
+  flows,
+  messages,
+} from "@/db/schema";
 
 const h = vi.hoisted(() => ({
   tables: {} as Record<string, Record<string, unknown>[]>,
@@ -8,9 +17,280 @@ const h = vi.hoisted(() => ({
   sendButtons: vi.fn(async () => ({ whatsapp_message_id: "wamid.buttons" })),
 }));
 
-vi.mock("./admin-client", async () => {
-  const { createFakeDb } = await import("./fake-db.test-helper");
-  return { supabaseAdmin: () => createFakeDb(h.tables as FakeTables, h.failingTables) };
+const pgDialect = new PgDialect();
+
+function toDate(v: unknown): Date {
+  return v instanceof Date ? v : new Date(String(v ?? "2026-01-01T00:00:00Z"));
+}
+
+function tableNameOf(table: unknown): string {
+  if (table === flows) return "flows";
+  if (table === flowNodes) return "flow_nodes";
+  if (table === flowRuns) return "flow_runs";
+  if (table === flowRunEvents) return "flow_run_events";
+  if (table === conversations) return "conversations";
+  if (table === messages) return "messages";
+  return "other";
+}
+
+function toDbRow(tableName: string, r: Record<string, unknown>): Record<string, unknown> {
+  if (tableName === "flows") {
+    return {
+      id: r.id,
+      userId: r.user_id ?? "u-1",
+      accountId: r.account_id ?? "acct-1",
+      name: r.name ?? "Flow",
+      description: r.description ?? null,
+      status: r.status ?? "active",
+      triggerType: r.trigger_type ?? "manual",
+      triggerConfig: r.trigger_config ?? {},
+      entryNodeId: r.entry_node_id ?? null,
+      fallbackPolicy: r.fallback_policy ?? {},
+      executionCount: r.execution_count ?? 0,
+      lastExecutedAt: r.last_executed_at ? toDate(r.last_executed_at) : null,
+      createdAt: toDate(r.created_at),
+      updatedAt: toDate(r.updated_at ?? r.created_at),
+    };
+  }
+  if (tableName === "flow_nodes") {
+    return {
+      id: r.id ?? "n-1",
+      flowId: r.flow_id,
+      nodeKey: r.node_key,
+      nodeType: r.node_type,
+      config: r.config ?? {},
+      positionX: r.position_x ?? 0,
+      positionY: r.position_y ?? 0,
+      createdAt: toDate(r.created_at),
+    };
+  }
+  if (tableName === "flow_runs") {
+    return {
+      id: r.id ?? "run-1",
+      flowId: r.flow_id,
+      userId: r.user_id ?? "u-1",
+      accountId: r.account_id ?? "acct-1",
+      contactId: r.contact_id ?? null,
+      conversationId: r.conversation_id ?? null,
+      status: r.status ?? "active",
+      currentNodeKey: r.current_node_key ?? null,
+      lastPromptMessageId: r.last_prompt_message_id ?? null,
+      vars: r.vars ?? {},
+      repromptCount: r.reprompt_count ?? 0,
+      transitionSeq: r.transition_seq ?? 0,
+      startedAt: toDate(r.started_at),
+      lastAdvancedAt: toDate(r.last_advanced_at),
+      endedAt: r.ended_at ? toDate(r.ended_at) : null,
+      endReason: r.end_reason ?? null,
+    };
+  }
+  if (tableName === "flow_run_events") {
+    return {
+      id: r.id ?? "evt-1",
+      flowRunId: r.flow_run_id,
+      eventType: r.event_type,
+      nodeKey: r.node_key ?? null,
+      payload: r.payload ?? {},
+      createdAt: toDate(r.created_at),
+    };
+  }
+  return { ...r };
+}
+
+function camelToSnakePatch(patch: Record<string, unknown>): Record<string, unknown> {
+  const map: Record<string, string> = {
+    flowId: "flow_id",
+    userId: "user_id",
+    accountId: "account_id",
+    contactId: "contact_id",
+    conversationId: "conversation_id",
+    currentNodeKey: "current_node_key",
+    lastPromptMessageId: "last_prompt_message_id",
+    repromptCount: "reprompt_count",
+    transitionSeq: "transition_seq",
+    startedAt: "started_at",
+    lastAdvancedAt: "last_advanced_at",
+    endedAt: "ended_at",
+    endReason: "end_reason",
+    flowRunId: "flow_run_id",
+    eventType: "event_type",
+    nodeKey: "node_key",
+    updatedAt: "updated_at",
+    createdAt: "created_at",
+  };
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(patch)) {
+    const snake = map[k] ?? k;
+    out[snake] = v instanceof Date ? v.toISOString() : v;
+  }
+  return out;
+}
+
+function matchesWhere(row: Record<string, unknown>, cond: unknown): boolean {
+  if (!cond) return true;
+  const { sql: sqlStr, params } = pgDialect.sqlToQuery(cond as SQL);
+  // Split top-level `and` clauses (all predicates used in flows/engine.ts are `and(...)` or single comparisons).
+  const parts = sqlStr
+    .replace(/^\(/, "")
+    .replace(/\)$/, "")
+    .split(/\s+and\s+/i);
+
+  for (const rawClause of parts) {
+    const clause = rawClause.replace(/^\(+|\)+$/g, "").trim();
+    if (!clause) continue;
+
+    // payload->>'key' = $n
+    const jsonEq = clause.match(/"payload"->>'([^']+)'\s*=\s*\$(\d+)/);
+    if (jsonEq) {
+      const payload = (row.payload ?? {}) as Record<string, unknown>;
+      if (payload[jsonEq[1]] !== params[Number(jsonEq[2]) - 1]) return false;
+      continue;
+    }
+
+    // ("table".)?"col" is null
+    const isNullMatch = clause.match(/(?:"[^"]+"\.)?"([^"]+)"\s+is\s+null/i);
+    if (isNullMatch) {
+      if (row[isNullMatch[1]] != null) return false;
+      continue;
+    }
+
+    // ("table".)?"col" in ($1, $2, ...)
+    const inMatch = clause.match(/(?:"[^"]+"\.)?"([^"]+)"\s+in\s+\(([^)]+)\)/i);
+    if (inMatch) {
+      const col = inMatch[1];
+      const vals = [...inMatch[2].matchAll(/\$(\d+)/g)].map(
+        (m) => params[Number(m[1]) - 1],
+      );
+      if (!vals.includes(row[col])) return false;
+      continue;
+    }
+
+    // ("table".)?"col" = $n
+    const eqMatch = clause.match(/(?:"[^"]+"\.)?"([^"]+)"\s*=\s*\$(\d+)/);
+    if (eqMatch) {
+      const col = eqMatch[1];
+      const expected = params[Number(eqMatch[2]) - 1];
+      if (row[col] !== expected) return false;
+      continue;
+    }
+  }
+  return true;
+}
+
+vi.mock("@/db/services/flows", () => ({
+  incrementFlowExecutionCount: vi.fn(async () => undefined),
+}));
+
+vi.mock("@/db", () => {
+  function listTable(tableName: string) {
+    if (h.failingTables.has(tableName)) {
+      throw new Error(`simulated DB error on ${tableName}`);
+    }
+    return h.tables[tableName] ?? [];
+  }
+
+  let seqCounter = 100;
+
+  const fakeDb = {
+    select: () => ({
+      from: (table: unknown) => {
+        const tableName = tableNameOf(table);
+        let cond: unknown = null;
+        let maxLimit: number | null = null;
+        const exec = async () => {
+          const all = listTable(tableName).filter((r) => matchesWhere(r, cond));
+          const sliced = maxLimit !== null ? all.slice(0, maxLimit) : all;
+          return sliced.map((r) => toDbRow(tableName, r));
+        };
+        const chain = {
+          where: (c: unknown) => {
+            cond = c;
+            return chain;
+          },
+          orderBy: () => chain,
+          limit: (n: number) => {
+            maxLimit = n;
+            return exec();
+          },
+          then: (
+            resolve: (v: Record<string, unknown>[]) => unknown,
+            reject?: (e: unknown) => unknown,
+          ) => exec().then(resolve, reject),
+        };
+        return chain;
+      },
+    }),
+    insert: (table: unknown) => ({
+      values: (row: Record<string, unknown>) => {
+        const tableName = tableNameOf(table);
+        const exec = async () => {
+          const rows = listTable(tableName);
+          const snake = camelToSnakePatch(row);
+          if (!snake.id) {
+            seqCounter += 1;
+            snake.id = `${tableName}-${seqCounter}`;
+          }
+          if (snake.created_at === undefined) {
+            snake.created_at = new Date().toISOString();
+          }
+          if (tableName === "flow_runs") {
+            if (snake.vars === undefined) snake.vars = {};
+            if (snake.reprompt_count === undefined) snake.reprompt_count = 0;
+            if (snake.transition_seq === undefined) snake.transition_seq = 0;
+            if (snake.started_at === undefined) snake.started_at = new Date().toISOString();
+            if (snake.last_advanced_at === undefined) snake.last_advanced_at = new Date().toISOString();
+            const dup = rows.find(
+              (r) =>
+                r.account_id === snake.account_id &&
+                r.contact_id === snake.contact_id &&
+                (r.conversation_id ?? null) === (snake.conversation_id ?? null) &&
+                r.status === "active",
+            );
+            if (dup && snake.status === "active") {
+              throw Object.assign(new Error("duplicate key value"), { code: "23505" });
+            }
+          }
+          rows.push(snake);
+          return [toDbRow(tableName, snake)];
+        };
+        return {
+          returning: () => exec(),
+          then: (
+            resolve: (v: Record<string, unknown>[]) => unknown,
+            reject?: (e: unknown) => unknown,
+          ) => exec().then(resolve, reject),
+        };
+      },
+    }),
+    update: (table: unknown) => ({
+      set: (patch: Record<string, unknown>) => ({
+        where: (cond: unknown) => {
+          const tableName = tableNameOf(table);
+          const exec = async () => {
+            const rows = listTable(tableName);
+            const snake = camelToSnakePatch(patch);
+            const matched: Record<string, unknown>[] = [];
+            for (const r of rows) {
+              if (matchesWhere(r, cond)) {
+                Object.assign(r, snake);
+                matched.push(toDbRow(tableName, r));
+              }
+            }
+            return matched;
+          };
+          return {
+            returning: () => exec(),
+            then: (
+              resolve: (v: Record<string, unknown>[]) => unknown,
+              reject?: (e: unknown) => unknown,
+            ) => exec().then(resolve, reject),
+          };
+        },
+      }),
+    }),
+  };
+
+  return { getDb: () => fakeDb };
 });
 
 vi.mock("./meta-send", () => ({

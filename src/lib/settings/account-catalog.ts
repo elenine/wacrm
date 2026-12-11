@@ -1,33 +1,30 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
-import { fetchAllPages } from '@/lib/supabase/paged-query';
-import type { MessageTemplate, Tag } from '@/types';
+import type { MessageTemplate, Tag } from "@/types";
 
-export function fetchAccountTemplates(
-  db: SupabaseClient,
-  accountId: string,
-): Promise<MessageTemplate[]> {
-  return fetchAllPages<MessageTemplate>((from, to) =>
-    db
-      .from('message_templates')
-      .select('*')
-      .eq('account_id', accountId)
-      .order('created_at', { ascending: false })
-      .order('id')
-      .range(from, to),
-  );
+async function fetchCatalog<T>(url: string, key: string): Promise<T[]> {
+  const response = await fetch(url, { credentials: "same-origin" });
+  const payload = (await response.json().catch(() => null)) as
+    | T[]
+    | Record<string, unknown>
+    | null;
+
+  if (!response.ok) {
+    const message =
+      payload && !Array.isArray(payload) && typeof payload.error === "string"
+        ? payload.error
+        : `Failed to fetch ${url} (${response.status})`;
+    throw new Error(message);
+  }
+
+  if (Array.isArray(payload)) return payload;
+  if (payload && Array.isArray(payload[key])) return payload[key] as T[];
+  if (payload && Array.isArray(payload.data)) return payload.data as T[];
+  return [];
 }
 
-export function fetchAccountTags(
-  db: SupabaseClient,
-  accountId: string,
-): Promise<Tag[]> {
-  return fetchAllPages<Tag>((from, to) =>
-    db
-      .from('tags')
-      .select('*')
-      .eq('account_id', accountId)
-      .order('created_at', { ascending: true })
-      .order('id')
-      .range(from, to),
-  );
+export function fetchAccountTemplates(): Promise<MessageTemplate[]> {
+  return fetchCatalog<MessageTemplate>("/api/whatsapp/templates", "templates");
+}
+
+export function fetchAccountTags(): Promise<Tag[]> {
+  return fetchCatalog<Tag>("/api/tags", "tags");
 }

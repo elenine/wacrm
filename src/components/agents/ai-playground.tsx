@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from "use-intl";
 import { Bot, RotateCcw, Send, Loader2, UserCircle2, ArrowRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -42,7 +42,12 @@ export function AiPlayground({ onGoToSetup }: { onGoToSetup?: () => void }) {
           messages: next.map((t) => ({ role: t.role, content: t.content })),
         }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as {
+        code?: string;
+        error?: string;
+        reply?: string;
+        handoff?: boolean;
+      };
       if (!res.ok) {
         if (data.code === 'ai_not_configured') {
           toast.error(t('notConfigured'));

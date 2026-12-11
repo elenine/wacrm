@@ -1,16 +1,17 @@
-import type { SupabaseClient } from '@supabase/supabase-js'
-import type { AiProvider, AiUsage } from './types'
+import type { Db } from "@/db";
+import { aiUsageLog } from "@/db/schema";
+import type { AiProvider, AiUsage } from "./types";
 
 export interface LogAiUsageArgs {
-  accountId: string
+  accountId: string;
   /** Null for a draft not tied to one thread, or when the row was
    *  deleted between generation and logging. */
-  conversationId: string | null
-  mode: 'auto_reply' | 'draft'
-  provider: AiProvider
-  model: string
+  conversationId: string | null;
+  mode: "auto_reply" | "draft";
+  provider: AiProvider;
+  model: string;
   /** Provider usage; a no-op when null (nothing worth recording). */
-  usage: AiUsage | null
+  usage: AiUsage | null;
 }
 
 /**
@@ -19,33 +20,24 @@ export interface LogAiUsageArgs {
  * must not fail a reply the customer is waiting on, so any DB error is
  * logged and swallowed. Skips entirely when the provider didn't report
  * usage (we'd only be writing zeros).
- *
- * Pass the service-role admin client from the webhook, or the RLS-scoped
- * SSR client from a route — writes land either way (there's no
- * `authenticated` INSERT policy, so an SSR write relies on the service
- * role; callers that must persist from a route should pass the admin
- * client).
  */
 export async function logAiUsage(
-  db: SupabaseClient,
+  db: Db,
   args: LogAiUsageArgs,
 ): Promise<void> {
-  if (!args.usage) return
+  if (!args.usage) return;
   try {
-    const { error } = await db.from('ai_usage_log').insert({
-      account_id: args.accountId,
-      conversation_id: args.conversationId,
+    await db.insert(aiUsageLog).values({
+      accountId: args.accountId,
+      conversationId: args.conversationId,
       mode: args.mode,
       provider: args.provider,
       model: args.model,
-      prompt_tokens: args.usage.promptTokens,
-      completion_tokens: args.usage.completionTokens,
-      total_tokens: args.usage.totalTokens,
-    })
-    if (error) {
-      console.error('[ai usage] log insert failed:', error)
-    }
+      promptTokens: args.usage.promptTokens,
+      completionTokens: args.usage.completionTokens,
+      totalTokens: args.usage.totalTokens,
+    });
   } catch (err) {
-    console.error('[ai usage] log insert threw:', err)
+    console.error("[ai usage] log insert failed:", err);
   }
 }

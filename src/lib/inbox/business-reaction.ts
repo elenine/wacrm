@@ -1,4 +1,7 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
+import { and, eq, ne } from "drizzle-orm";
+import type { Db } from "@/db";
+import { messageReactions } from "@/db/schema";
+import { serializeReaction } from "@/db/serializers";
 import type { MessageReaction } from "@/types";
 import { isUniqueViolation } from "@/lib/contacts/dedupe";
 
@@ -66,46 +69,122 @@ export function withBusinessReaction(
 }
 
 export async function removeBusinessReaction(
-  db: SupabaseClient,
+  db: Db,
   messageId: string,
-): Promise<{ message: string } | null> {
-  const { error } = await db
-    .from("message_reactions")
-    .delete()
-    .eq("message_id", messageId)
-    .eq("actor_type", "agent");
-  return error;
+): Promise<{
+  error: { message: string } | null;
+  deleted: MessageReaction[];
+}> {
+  try {
+    const deleted = await db
+      .delete(messageReactions)
+      .where(
+        and(
+          eq(messageReactions.messageId, messageId),
+          eq(messageReactions.actorType, "agent"),
+        ),
+      )
+      .returning();
+
+    return {
+      error: null,
+      deleted: deleted.map((r) => serializeReaction(r) as MessageReaction),
+    };
+  } catch (err) {
+    return {
+      error: { message: err instanceof Error ? err.message : String(err) },
+      deleted: [],
+    };
+  }
 }
 
 export async function setBusinessReaction(
-  db: SupabaseClient,
+  db: Db,
   target: { messageId: string; conversationId: string },
   userId: string,
   emoji: string,
-): Promise<{ message: string } | null> {
+): Promise<{
+  error: { message: string } | null;
+  reaction: MessageReaction | null;
+  eventType: "INSERT" | "UPDATE" | null;
+  cleared: MessageReaction[];
+}> {
   const maxAttempts = 2;
   let lastError: { message: string } | null = null;
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const { error: clearError } = await db
-      .from("message_reactions")
-      .delete()
-      .eq("message_id", target.messageId)
-      .eq("actor_type", "agent")
-      .neq("actor_id", userId);
-    if (clearError) return clearError;
+  const clearedAll: MessageReaction[] = [];
 
-    const { error } = await db.from("message_reactions").upsert(
-      {
-        message_id: target.messageId,
-        conversation_id: target.conversationId,
-        actor_type: "agent",
-        actor_id: userId,
-        emoji,
-      },
-      { onConflict: "message_id,actor_type,actor_id" },
-    );
-    if (!error || !isUniqueViolation(error)) return error;
-    lastError = error;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const cleared = await db
+        .delete(messageReactions)
+        .where(
+          and(
+            eq(messageReactions.messageId, target.messageId),
+            eq(messageReactions.actorType, "agent"),
+            ne(messageReactions.actorId, userId),
+          ),
+        )
+        .returning();
+      for (const row of cleared) {
+        clearedAll.push(serializeReaction(row) as MessageReaction);
+      }
+
+      const [updated] = await db
+        .update(messageReactions)
+        .set({ emoji })
+        .where(
+          and(
+            eq(messageReactions.messageId, target.messageId),
+            eq(messageReactions.actorType, "agent"),
+            eq(messageReactions.actorId, userId),
+          ),
+        )
+        .returning();
+
+      if (updated) {
+        return {
+          error: null,
+          reaction: serializeReaction(updated) as MessageReaction,
+          eventType: "UPDATE",
+          cleared: clearedAll,
+        };
+      }
+
+      const [inserted] = await db
+        .insert(messageReactions)
+        .values({
+          messageId: target.messageId,
+          conversationId: target.conversationId,
+          actorType: "agent",
+          actorId: userId,
+          emoji,
+        })
+        .returning();
+
+      return {
+        error: null,
+        reaction: inserted ? (serializeReaction(inserted) as MessageReaction) : null,
+        eventType: "INSERT",
+        cleared: clearedAll,
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (!isUniqueViolation(err)) {
+        return {
+          error: { message },
+          reaction: null,
+          eventType: null,
+          cleared: clearedAll,
+        };
+      }
+      lastError = { message };
+    }
   }
-  return lastError;
+
+  return {
+    error: lastError,
+    reaction: null,
+    eventType: null,
+    cleared: clearedAll,
+  };
 }

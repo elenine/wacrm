@@ -1,133 +1,126 @@
-import { describe, expect, it, vi } from "vitest";
+import { getTableName } from "drizzle-orm";
+import { describe, expect, it } from "vitest";
 import {
   listAccounts,
   parseRegisterArgs,
   registerUser,
+  resetUserPassword,
   validateRegistrationInput,
+  validateResetPasswordInput,
 } from "../../../scripts/register-user-core.mjs";
 
 const VALID_ACCOUNT_ID = "11111111-1111-4111-8111-111111111111";
 const PERSONAL_ACCOUNT_ID = "22222222-2222-4222-8222-222222222222";
 const CREATED_USER_ID = "33333333-3333-4333-8333-333333333333";
 
-function createFakeAdminClient(options?: {
+function tableName(table: unknown): string {
+  try {
+    return getTableName(table as Parameters<typeof getTableName>[0]);
+  } catch {
+    return String(table);
+  }
+}
+
+function createFakeDrizzleDb(options?: {
+  existingUser?: { id: string; email?: string } | null;
   targetAccount?: { id: string; name: string } | null;
   accounts?: Array<{
     id: string;
     name: string;
-    owner_user_id: string;
-    created_at: string;
+    ownerUserId: string;
+    createdAt: Date;
   }>;
-  profileRow?: { account_id: string; account_role: string } | null;
-  profileUpdateError?: { message: string } | null;
-  accountRenameError?: { message: string } | null;
-  createUserError?: { message: string } | null;
+  revokedSessions?: Array<{ id: string }>;
 }) {
-  const ops: string[] = [];
-  const profileUpdates: Array<{ values: Record<string, unknown>; userId: string }> =
-    [];
-  const accountUpdates: Array<{ values: Record<string, unknown>; id: string }> =
-    [];
-  const deletedAccounts: Array<{ id?: string; owner_user_id?: string }> = [];
+  const insertedUsers: Array<Record<string, unknown>> = [];
+  const insertedAccounts: Array<Record<string, unknown>> = [];
+  const insertedProfiles: Array<Record<string, unknown>> = [];
+  const updatedUsers: Array<Record<string, unknown>> = [];
+  const updatedSessions: Array<Record<string, unknown>> = [];
 
-  const createUser = vi.fn(async () => {
-    ops.push("auth.createUser");
-    if (options?.createUserError) {
-      return { data: { user: null }, error: options.createUserError };
-    }
+  const select = () => ({
+    from: (table: unknown) => {
+      const name = tableName(table);
+      return {
+        orderBy: async () =>
+          name === "accounts" ? (options?.accounts ?? []) : [],
+        where: () => ({
+          limit: async () => {
+            if (name === "users") {
+              return options?.existingUser ? [options.existingUser] : [];
+            }
+            if (name === "accounts") {
+              return options && "targetAccount" in options
+                ? options.targetAccount
+                  ? [options.targetAccount]
+                  : []
+                : [{ id: VALID_ACCOUNT_ID, name: "Org Account" }];
+            }
+            return [];
+          },
+        }),
+      };
+    },
+  });
+
+  const insert = (table: unknown) => {
+    const name = tableName(table);
     return {
-      data: { user: { id: CREATED_USER_ID } },
-      error: null,
+      values: (values: Record<string, unknown>) => {
+        if (name === "users") insertedUsers.push(values);
+        else if (name === "accounts") insertedAccounts.push(values);
+        else if (name === "profiles") insertedProfiles.push(values);
+
+        const result = {
+          returning: async () => {
+            if (name === "users") return [{ id: CREATED_USER_ID }];
+            if (name === "accounts") {
+              return [
+                {
+                  id: PERSONAL_ACCOUNT_ID,
+                  name: String(values.name ?? "Org"),
+                },
+              ];
+            }
+            return [];
+          },
+        };
+        return Object.assign(Promise.resolve([]), result);
+      },
     };
-  });
+  };
 
-  const deleteUser = vi.fn(async (userId: string) => {
-    ops.push(`auth.deleteUser:${userId}`);
-    return { data: { user: null }, error: null };
-  });
+  const update = (table: unknown) => {
+    const name = tableName(table);
+    return {
+      set: (values: Record<string, unknown>) => ({
+        where: () => {
+          if (name === "users") updatedUsers.push(values);
+          else if (name === "sessions") updatedSessions.push(values);
 
-  const from = vi.fn((table: string) => {
-    if (table === "accounts") {
-      return {
-        select: () => ({
-          eq: (_col: string, val: string) => ({
-            maybeSingle: async () => {
-              ops.push(`accounts.select:${val}`);
-              const account =
-                options && "targetAccount" in options
-                  ? options.targetAccount
-                  : { id: VALID_ACCOUNT_ID, name: "Org Account" };
-              return { data: account, error: null };
-            },
-          }),
-          order: async () => ({
-            data: options?.accounts ?? [],
-            error: null,
-          }),
-        }),
-        update: (values: Record<string, unknown>) => ({
-          eq: async (_col: string, id: string) => {
-            ops.push(`accounts.update:${id}`);
-            accountUpdates.push({ values, id });
-            return { error: options?.accountRenameError ?? null };
-          },
-        }),
-        delete: () => {
-          const filters: Record<string, string> = {};
-          const builder = {
-            eq: (col: string, val: string) => {
-              filters[col] = val;
-              if ("id" in filters && "owner_user_id" in filters) {
-                ops.push(`accounts.delete:${filters.id}`);
-                deletedAccounts.push({ ...filters });
-                return Promise.resolve({ error: null });
-              }
-              return builder;
-            },
+          const result = {
+            returning: async () =>
+              name === "sessions" ? (options?.revokedSessions ?? []) : [],
           };
-          return builder;
+          return Object.assign(Promise.resolve([]), result);
         },
-      };
-    }
+      }),
+    };
+  };
 
-    if (table === "profiles") {
-      return {
-        select: () => ({
-          eq: (_col: string, userId: string) => ({
-            maybeSingle: async () => {
-              ops.push(`profiles.select:${userId}`);
-              const profile =
-                options && "profileRow" in options
-                  ? options.profileRow
-                  : { account_id: PERSONAL_ACCOUNT_ID, account_role: "owner" };
-              return { data: profile, error: null };
-            },
-          }),
-        }),
-        update: (values: Record<string, unknown>) => ({
-          eq: async (_col: string, userId: string) => {
-            ops.push(`profiles.update:${userId}`);
-            profileUpdates.push({ values, userId });
-            return { error: options?.profileUpdateError ?? null };
-          },
-        }),
-      };
-    }
-
-    throw new Error(`Unexpected table: ${table}`);
-  });
+  const tx = { select, insert, update };
+  const db = {
+    select,
+    transaction: async <T>(fn: (t: typeof tx) => Promise<T>) => fn(tx),
+  };
 
   return {
-    client: {
-      auth: { admin: { createUser, deleteUser } },
-      from,
-    },
-    ops,
-    createUser,
-    deleteUser,
-    profileUpdates,
-    accountUpdates,
-    deletedAccounts,
+    db,
+    insertedUsers,
+    insertedAccounts,
+    insertedProfiles,
+    updatedUsers,
+    updatedSessions,
   };
 }
 
@@ -155,12 +148,14 @@ describe("parseRegisterArgs", () => {
       accountName: undefined,
       role: "admin",
       listAccounts: false,
+      resetPassword: false,
       help: false,
     });
   });
 
-  it("parses --list-accounts and --help flags", () => {
+  it("parses --list-accounts, --reset-password, and --help flags", () => {
     expect(parseRegisterArgs(["--list-accounts"]).listAccounts).toBe(true);
+    expect(parseRegisterArgs(["--reset-password"]).resetPassword).toBe(true);
     expect(parseRegisterArgs(["-h"]).help).toBe(true);
   });
 });
@@ -263,27 +258,52 @@ describe("validateRegistrationInput", () => {
   });
 });
 
-describe("registerUser", () => {
-  it("creates a pre-confirmed standalone owner and renames the org account when requested", async () => {
-    const fake = createFakeAdminClient();
+describe("validateResetPasswordInput", () => {
+  it("normalizes email and validates password length", () => {
+    expect(
+      validateResetPasswordInput({
+        email: "  JANE@Org.com ",
+        password: "newpassword",
+      }),
+    ).toEqual({ email: "jane@org.com", password: "newpassword" });
 
-    const res = await registerUser(fake.client, {
+    expect(() =>
+      validateResetPasswordInput({ email: "bad", password: "newpassword" }),
+    ).toThrow(/valid email/);
+    expect(() =>
+      validateResetPasswordInput({ email: "a@b.com", password: "123" }),
+    ).toThrow(/at least 6 characters/);
+  });
+});
+
+describe("registerUser", () => {
+  it("creates a verified standalone owner with a new organization account", async () => {
+    const fake = createFakeDrizzleDb();
+
+    const res = await registerUser(fake.db, {
       fullName: "Jane Doe",
       email: "jane@org.com",
       password: "password123",
       accountName: "Acme Org",
     });
 
-    expect(fake.createUser).toHaveBeenCalledWith({
-      email: "jane@org.com",
-      password: "password123",
-      email_confirm: true,
-      user_metadata: { full_name: "Jane Doe" },
-    });
-    expect(fake.accountUpdates).toEqual([
-      { id: PERSONAL_ACCOUNT_ID, values: { name: "Acme Org" } },
+    expect(fake.insertedUsers).toHaveLength(1);
+    expect(fake.insertedUsers[0].email).toBe("jane@org.com");
+    expect(String(fake.insertedUsers[0].passwordHash)).toMatch(
+      /^scrypt\$16384\$8\$1\$[0-9a-f]+\$[0-9a-f]+$/,
+    );
+    expect(fake.insertedAccounts).toEqual([
+      { name: "Acme Org", ownerUserId: CREATED_USER_ID },
     ]);
-    expect(fake.deletedAccounts).toEqual([]);
+    expect(fake.insertedProfiles).toEqual([
+      {
+        userId: CREATED_USER_ID,
+        fullName: "Jane Doe",
+        email: "jane@org.com",
+        accountId: PERSONAL_ACCOUNT_ID,
+        accountRole: "owner",
+      },
+    ]);
     expect(res).toEqual({
       userId: CREATED_USER_ID,
       email: "jane@org.com",
@@ -294,12 +314,12 @@ describe("registerUser", () => {
     });
   });
 
-  it("assigns a user directly to an existing account and deletes the temporary personal account", async () => {
-    const fake = createFakeAdminClient({
+  it("assigns a user directly to an existing account without creating a personal account", async () => {
+    const fake = createFakeDrizzleDb({
       targetAccount: { id: VALID_ACCOUNT_ID, name: "Acme Org" },
     });
 
-    const res = await registerUser(fake.client, {
+    const res = await registerUser(fake.db, {
       fullName: "Alex Lee",
       email: "alex@org.com",
       password: "password123",
@@ -307,14 +327,15 @@ describe("registerUser", () => {
       role: "admin",
     });
 
-    expect(fake.profileUpdates).toEqual([
+    expect(fake.insertedAccounts).toEqual([]);
+    expect(fake.insertedProfiles).toEqual([
       {
         userId: CREATED_USER_ID,
-        values: { account_id: VALID_ACCOUNT_ID, account_role: "admin" },
+        fullName: "Alex Lee",
+        email: "alex@org.com",
+        accountId: VALID_ACCOUNT_ID,
+        accountRole: "admin",
       },
-    ]);
-    expect(fake.deletedAccounts).toEqual([
-      { id: PERSONAL_ACCOUNT_ID, owner_user_id: CREATED_USER_ID },
     ]);
     expect(res).toEqual({
       userId: CREATED_USER_ID,
@@ -326,11 +347,27 @@ describe("registerUser", () => {
     });
   });
 
-  it("aborts before creating an auth user if the target account does not exist", async () => {
-    const fake = createFakeAdminClient({ targetAccount: null });
+  it("aborts before inserting a user if the email already exists", async () => {
+    const fake = createFakeDrizzleDb({
+      existingUser: { id: "existing-1" },
+    });
 
     await expect(
-      registerUser(fake.client, {
+      registerUser(fake.db, {
+        fullName: "Jane Doe",
+        email: "jane@org.com",
+        password: "password123",
+      }),
+    ).rejects.toThrow(/already exists/);
+
+    expect(fake.insertedUsers).toEqual([]);
+  });
+
+  it("aborts before inserting a user if the target account does not exist", async () => {
+    const fake = createFakeDrizzleDb({ targetAccount: null });
+
+    await expect(
+      registerUser(fake.db, {
         fullName: "Alex Lee",
         email: "alex@org.com",
         password: "password123",
@@ -338,49 +375,65 @@ describe("registerUser", () => {
       }),
     ).rejects.toThrow(`Account not found: ${VALID_ACCOUNT_ID}`);
 
-    expect(fake.createUser).not.toHaveBeenCalled();
+    expect(fake.insertedUsers).toEqual([]);
   });
 
-  it("deletes the temporary personal account BEFORE deleting the auth user on rollback", async () => {
-    const fake = createFakeAdminClient({
-      targetAccount: { id: VALID_ACCOUNT_ID, name: "Acme Org" },
-      profileUpdateError: { message: "db write failed" },
-    });
-
-    await expect(
-      registerUser(fake.client, {
-        fullName: "Alex Lee",
-        email: "alex@org.com",
-        password: "password123",
-        accountId: VALID_ACCOUNT_ID,
-        role: "agent",
-      }),
-    ).rejects.toThrow(/Failed to assign user to account/);
-
-    const accDeleteIndex = fake.ops.indexOf(
-      `accounts.delete:${PERSONAL_ACCOUNT_ID}`,
-    );
-    const userDeleteIndex = fake.ops.indexOf(
-      `auth.deleteUser:${CREATED_USER_ID}`,
-    );
-    expect(accDeleteIndex).toBeGreaterThan(-1);
-    expect(userDeleteIndex).toBeGreaterThan(accDeleteIndex);
-  });
-
-  it("lists accounts ordered from the admin client", async () => {
-    const fake = createFakeAdminClient({
+  it("lists accounts ordered from Drizzle", async () => {
+    const fake = createFakeDrizzleDb({
       accounts: [
         {
           id: VALID_ACCOUNT_ID,
           name: "Acme Org",
-          owner_user_id: CREATED_USER_ID,
-          created_at: "2026-01-01T00:00:00Z",
+          ownerUserId: CREATED_USER_ID,
+          createdAt: new Date("2026-01-01T00:00:00Z"),
         },
       ],
     });
 
-    const accounts = await listAccounts(fake.client);
-    expect(accounts).toHaveLength(1);
-    expect(accounts[0].name).toBe("Acme Org");
+    const accounts = await listAccounts(fake.db);
+    expect(accounts).toEqual([
+      {
+        id: VALID_ACCOUNT_ID,
+        name: "Acme Org",
+        owner_user_id: CREATED_USER_ID,
+        created_at: "2026-01-01T00:00:00.000Z",
+      },
+    ]);
+  });
+});
+
+describe("resetUserPassword", () => {
+  it("updates the password hash and revokes active sessions", async () => {
+    const fake = createFakeDrizzleDb({
+      existingUser: { id: CREATED_USER_ID, email: "jane@org.com" },
+      revokedSessions: [{ id: "sess-1" }, { id: "sess-2" }],
+    });
+
+    const res = await resetUserPassword(fake.db, {
+      email: "JANE@org.com",
+      password: "newsecretpass",
+    });
+
+    expect(fake.updatedUsers).toHaveLength(1);
+    expect(String(fake.updatedUsers[0].passwordHash)).toMatch(
+      /^scrypt\$16384\$8\$1\$[0-9a-f]+\$[0-9a-f]+$/,
+    );
+    expect(fake.updatedSessions).toHaveLength(1);
+    expect(fake.updatedSessions[0].revokedAt).toBeInstanceOf(Date);
+    expect(res).toEqual({
+      userId: CREATED_USER_ID,
+      email: "jane@org.com",
+      revokedSessions: 2,
+    });
+  });
+
+  it("throws when the user email does not exist", async () => {
+    const fake = createFakeDrizzleDb({ existingUser: null });
+    await expect(
+      resetUserPassword(fake.db, {
+        email: "missing@org.com",
+        password: "newsecretpass",
+      }),
+    ).rejects.toThrow("User not found: missing@org.com");
   });
 });

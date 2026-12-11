@@ -1,7 +1,7 @@
 'use client'
 
-import Link from 'next/link'
-import { useFormatter, useTranslations } from 'next-intl'
+import { Link } from '@tanstack/react-router'
+import { useFormatter, useTranslations } from "use-intl"
 
 import {
   Dialog,
@@ -40,7 +40,8 @@ export function FailedMessagesDialog({
             {messages.map((m) => (
               <li key={m.id}>
                 <Link
-                  href={`/inbox?c=${m.conversationId}`}
+                  to="/inbox"
+                  search={{ c: m.conversationId } as never}
                   onClick={() => onOpenChange(false)}
                   className="block rounded-lg px-1 py-2.5 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 >

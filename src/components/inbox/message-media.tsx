@@ -10,7 +10,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 import { cn } from "@/lib/utils";
 import type { Message } from "@/types";
 import { downloadMediaMessage } from "@/lib/media/download";
@@ -144,7 +144,6 @@ export function MediaImageBubble({
   }
 
   const image = (
-    // eslint-disable-next-line @next/next/no-img-element
     <img
       src={src}
       alt={t("imageAlt")}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Db } from '@/db';
 import {
   formatWhatsAppAccountLabel,
   listWhatsAppConfigs,
@@ -7,14 +7,17 @@ import {
   sortWhatsAppConfigs,
 } from './config-lookup';
 
-function makeDb(rows: unknown, error: { message: string } | null = null) {
+function makeDb(rows: Array<Record<string, unknown>>, error?: Error) {
   return {
-    from: () => ({
-      select: () => ({
-        eq: () => Promise.resolve({ data: rows, error }),
+    select: () => ({
+      from: () => ({
+        where: async () => {
+          if (error) throw error;
+          return rows;
+        },
       }),
     }),
-  } as unknown as Pick<SupabaseClient, 'from'>;
+  } as unknown as Db;
 }
 
 describe('formatWhatsAppAccountLabel', () => {
@@ -69,31 +72,46 @@ describe('listWhatsAppConfigs & resolveWhatsAppConfig', () => {
   const ROWS = [
     {
       id: 'cfg-secondary',
-      phone_number_id: '222',
-      waba_id: 'waba-2',
+      userId: 'u-1',
+      accountId: 'acct-1',
+      phoneNumberId: '222',
+      wabaId: 'waba-2',
+      accessToken: 'tok-2',
       status: 'connected',
-      is_default: false,
-      created_at: '2026-02-01T00:00:00Z',
+      isDefault: false,
+      mirrorInboundMedia: true,
+      languagePickerEnabled: false,
+      createdAt: new Date('2026-02-01T00:00:00Z'),
     },
     {
       id: 'cfg-primary',
-      phone_number_id: '111',
-      waba_id: 'waba-1',
+      userId: 'u-1',
+      accountId: 'acct-1',
+      phoneNumberId: '111',
+      wabaId: 'waba-1',
+      accessToken: 'tok-1',
       status: 'connected',
-      is_default: true,
-      created_at: '2026-01-01T00:00:00Z',
+      isDefault: true,
+      mirrorInboundMedia: true,
+      languagePickerEnabled: false,
+      createdAt: new Date('2026-01-01T00:00:00Z'),
     },
     {
       id: 'cfg-waba2-disconnected',
-      phone_number_id: '333',
-      waba_id: 'waba-2',
+      userId: 'u-1',
+      accountId: 'acct-1',
+      phoneNumberId: '333',
+      wabaId: 'waba-2',
+      accessToken: 'tok-3',
       status: 'disconnected',
-      is_default: false,
-      created_at: '2026-01-15T00:00:00Z',
+      isDefault: false,
+      mirrorInboundMedia: true,
+      languagePickerEnabled: false,
+      createdAt: new Date('2026-01-15T00:00:00Z'),
     },
   ];
 
-  it('lists sorted configs without using .single()', async () => {
+  it('lists sorted configs', async () => {
     const { configs, error } = await listWhatsAppConfigs(makeDb(ROWS), 'acct-1');
     expect(error).toBeNull();
     expect(configs.map((c) => c.id)).toEqual([
@@ -141,7 +159,7 @@ describe('listWhatsAppConfigs & resolveWhatsAppConfig', () => {
 
   it('returns null config on empty table or DB error', async () => {
     expect((await resolveWhatsAppConfig(makeDb([]), 'acct-1')).config).toBeNull();
-    const errRes = await resolveWhatsAppConfig(makeDb(null, { message: 'boom' }), 'acct-1');
+    const errRes = await resolveWhatsAppConfig(makeDb([], new Error('boom')), 'acct-1');
     expect(errRes.config).toBeNull();
     expect(errRes.error?.message).toBe('boom');
   });

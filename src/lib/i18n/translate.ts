@@ -1,40 +1,21 @@
-import { createTranslator } from 'next-intl';
-import activeMessages from '@app-messages';
-
-/**
- * Translator for code that runs outside React — API route handlers,
- * validators shared by client and server, starter templates, and so on.
- * Components should keep using `useTranslations` / `getTranslations`.
- *
- * The locale is fixed at build time (NEXT_PUBLIC_APP_LOCALE, see
- * src/i18n/request.ts), so this resolves one catalogue per process.
- * Unknown or unset locales fall back to English, which is also what the
- * test suite sees.
- */
+import { createTranslator } from "use-intl";
+import activeMessages from "@app-messages";
+import { getAppLocale } from "@/lib/i18n/locale";
 
 type Catalogue = Record<string, unknown>;
-
-function loadCatalogue(): { locale: string; messages: Catalogue } {
-  const env = process.env.NEXT_PUBLIC_APP_LOCALE ?? '';
-  const locale = ['en', 'pt', 'es', 'ko'].includes(env) ? env : 'en';
-  return { locale, messages: activeMessages as Catalogue };
-}
-
-let cached: { locale: string; messages: Catalogue } | null = null;
 
 export type TranslateValues = Record<string, string | number | Date>;
 export type Translate = (key: string, values?: TranslateValues) => string;
 
 /**
- * Returns a `t(key, values)` bound to `namespace` (e.g. `'Api'`,
- * `'Validation.flows'`). Messages use ICU syntax like the rest of the
- * catalogue; literal WhatsApp `{{1}}` must be passed in as a value.
+ * Translator for code that runs outside React — API route handlers,
+ * validators shared by client and server, starter templates, and so on.
  */
 export function getT(namespace: string): Translate {
-  cached ??= loadCatalogue();
+  const locale = getAppLocale();
   const t = createTranslator({
-    locale: cached.locale,
-    messages: cached.messages,
+    locale,
+    messages: activeMessages as Catalogue,
     namespace: namespace as never,
   }) as unknown as (key: string, values?: TranslateValues) => string;
   return (key, values) => t(key, values);

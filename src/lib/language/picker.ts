@@ -1,4 +1,6 @@
-import { supabaseAdmin } from '@/lib/flows/admin-client'
+import { and, desc, eq, isNull } from 'drizzle-orm'
+import { getDb, type Db } from '@/db'
+import { contacts, messages } from '@/db/schema'
 import {
   engineSendInteractiveButtons,
   engineSendText,
@@ -53,24 +55,24 @@ export async function maybeSendLanguagePicker(
   args: PickerArgs & { inboundText: string },
 ): Promise<boolean> {
   const { accountId, contactId, inboundText } = args
-  const db = supabaseAdmin()
+  const db = getDb()
   let claimed = false
 
   try {
     if (!isLanguageChangeKeyword(inboundText)) {
-      const { data, error } = await db
-        .from('contacts')
-        .update({ language_prompted_at: new Date().toISOString() })
-        .eq('id', contactId)
-        .eq('account_id', accountId)
-        .is('preferred_language', null)
-        .is('language_prompted_at', null)
-        .select('id')
-      if (error) {
-        console.error('[language picker] claim failed:', error)
-        return false
-      }
-      if (!data || data.length === 0) return false
+      const claimedRows = await db
+        .update(contacts)
+        .set({ languagePromptedAt: new Date() })
+        .where(
+          and(
+            eq(contacts.id, contactId),
+            eq(contacts.accountId, accountId),
+            isNull(contacts.preferredLanguage),
+            isNull(contacts.languagePromptedAt),
+          ),
+        )
+        .returning({ id: contacts.id })
+      if (claimedRows.length === 0) return false
       claimed = true
     }
 
@@ -90,11 +92,10 @@ export async function maybeSendLanguagePicker(
     // the customer silently never being asked.
     if (claimed) {
       await db
-        .from('contacts')
-        .update({ language_prompted_at: null })
-        .eq('id', contactId)
-        .eq('account_id', accountId)
-        .then(undefined, () => undefined)
+        .update(contacts)
+        .set({ languagePromptedAt: null })
+        .where(and(eq(contacts.id, contactId), eq(contacts.accountId, accountId)))
+        .catch(() => undefined)
     }
     return false
   }
@@ -118,16 +119,12 @@ export async function applyLanguageChoice(
 ): Promise<void> {
   const { accountId, contactId, conversationId, language } = args
   try {
-    const db = supabaseAdmin()
+    const db = getDb()
 
-    const { error: updateErr } = await db
-      .from('contacts')
-      .update({ preferred_language: language })
-      .eq('id', contactId)
-      .eq('account_id', accountId)
-    if (updateErr) {
-      console.error('[language picker] saving language failed:', updateErr)
-    }
+    await db
+      .update(contacts)
+      .set({ preferredLanguage: language })
+      .where(and(eq(contacts.id, contactId), eq(contacts.accountId, accountId)))
 
     let aiReplied = false
     if (await hasUnansweredCustomerQuestion(db, conversationId)) {
@@ -161,21 +158,22 @@ export async function applyLanguageChoice(
  * A bare "language" keyword isn't a question worth answering.
  */
 async function hasUnansweredCustomerQuestion(
-  db: ReturnType<typeof supabaseAdmin>,
+  db: Db,
   conversationId: string,
 ): Promise<boolean> {
-  const { data, error } = await db
-    .from('messages')
-    .select('sender_type, content_text')
-    .eq('conversation_id', conversationId)
-    .eq('content_type', 'text')
-    .order('created_at', { ascending: false })
+  const [last] = await db
+    .select({
+      senderType: messages.senderType,
+      contentText: messages.contentText,
+    })
+    .from(messages)
+    .where(and(eq(messages.conversationId, conversationId), eq(messages.contentType, 'text')))
+    .orderBy(desc(messages.createdAt))
     .limit(1)
-  if (error || !data || data.length === 0) return false
-  const last = data[0] as { sender_type: string; content_text: string | null }
+  if (!last) return false
   return (
-    last.sender_type === 'customer' &&
-    Boolean(last.content_text?.trim()) &&
-    !isLanguageChangeKeyword(last.content_text)
+    last.senderType === 'customer' &&
+    Boolean(last.contentText?.trim()) &&
+    !isLanguageChangeKeyword(last.contentText)
   )
 }

@@ -1,232 +1,209 @@
-// ============================================================
-// Resolve (or create) the conversation for a phone number.
-//
-// The dashboard composer always has a `conversation_id` in hand. The
-// public API doesn't — an external automation knows a *phone number*,
-// not an internal UUID. This helper bridges that: given an E.164
-// phone, it finds-or-creates the contact and its conversation so the
-// shared `sendMessageToConversation` core can run unchanged.
-//
-// It deliberately reuses the exact find-or-create logic the inbound
-// webhook uses (the `findExistingContact` dedupe helper, the
-// one-conversation-per-(account, contact) convention, the
-// account_id-tenancy / user_id-audit split) so a contact created via
-// the API is indistinguishable from one created by an inbound message.
-//
-// Audit user: created rows need a NOT NULL `user_id`. As with the
-// webhook (where there's no logged-in human either), we attribute
-// them to the WhatsApp config owner — a stable account-level default.
-// ============================================================
-
-import type { SupabaseClient } from '@supabase/supabase-js';
-
+import { and, asc, eq } from 'drizzle-orm';
+import type { Db } from '@/db';
+import { accounts, contacts, conversations } from '@/db/schema';
+import { serializeConversation } from '@/db/serializers';
 import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe';
-import { parseInternationalPhone } from '@/lib/whatsapp/phone-utils';
+import { publishRealtimeEvent } from '@/lib/realtime/publish';
 import { resolveWhatsAppConfig } from '@/lib/whatsapp/config-lookup';
+import { parseInternationalPhone } from '@/lib/whatsapp/phone-utils';
 import { SendMessageError } from '@/lib/whatsapp/send-message';
-import { resolveAuditUserId, ContactError } from '@/lib/api/v1/contacts';
 
 export interface ResolvedConversation {
   conversationId: string;
   contactId: string;
-  /** True if this call created the contact (vs matched an existing one). */
   contactCreated: boolean;
   conversationCreated: boolean;
 }
 
-/**
- * Find or create the contact + conversation for `phone` within
- * `accountId`. Throws `SendMessageError` (shared with the send core,
- * so the route maps one error family) on a bad phone, a missing
- * WhatsApp config, or a DB failure.
- */
+export async function resolveAuditUserIdForWhatsapp(
+  db: Db,
+  accountId: string,
+): Promise<string> {
+  const { config } = await resolveWhatsAppConfig(db, accountId);
+  if (config?.user_id) return config.user_id;
+
+  const [account] = await db
+    .select({ ownerUserId: accounts.ownerUserId })
+    .from(accounts)
+    .where(eq(accounts.id, accountId))
+    .limit(1);
+
+  if (!account?.ownerUserId) {
+    throw new SendMessageError(
+      'db_error',
+      'Account owner could not be resolved',
+      500,
+    );
+  }
+  return account.ownerUserId;
+}
+
+export async function findOrCreateContactByPhone(
+  db: Db,
+  accountId: string,
+  auditUserId: string,
+  input: {
+    phone: string;
+    name?: string | null;
+    email?: string | null;
+    company?: string | null;
+  },
+): Promise<{ id: string; created: boolean }> {
+  const sanitized = parseInternationalPhone(input.phone);
+  if (!sanitized) {
+    throw new SendMessageError(
+      'bad_request',
+      "'phone' must be an international phone number with a leading + and country code (e.g. +14155550123)",
+      400,
+    );
+  }
+
+  const existing = await findExistingContact(db, accountId, sanitized);
+  if (existing) return { id: existing.id, created: false };
+
+  try {
+    const [created] = await db
+      .insert(contacts)
+      .values({
+        accountId,
+        userId: auditUserId,
+        phone: sanitized,
+        name: input.name || sanitized,
+        email: input.email ?? null,
+        company: input.company ?? null,
+      })
+      .returning({ id: contacts.id });
+
+    if (created) {
+      return { id: created.id, created: true };
+    }
+  } catch (createErr) {
+    if (isUniqueViolation(createErr)) {
+      const raced = await findExistingContact(db, accountId, sanitized);
+      if (raced) return { id: raced.id, created: false };
+    }
+    console.error('[resolve-conversation] contact create error:', createErr);
+    throw new SendMessageError('db_error', 'Failed to create contact', 500);
+  }
+
+  throw new SendMessageError('db_error', 'Failed to create contact', 500);
+}
+
 export async function resolveConversationByPhone(
-  db: SupabaseClient,
+  db: Db,
   accountId: string,
   phone: string,
   name?: string | null,
-  whatsappConfigId?: string | null
+  whatsappConfigId?: string | null,
 ): Promise<ResolvedConversation> {
-  // Raw integrator input: the leading `+` is required so the country
-  // code is explicit — "4155551212" would otherwise be delivered to
-  // Switzerland, not the US (issue #586).
   const sanitized = parseInternationalPhone(phone);
   if (!sanitized) {
     throw new SendMessageError(
       'bad_request',
       "'to' must be an international phone number with a leading + and country code (e.g. +14155550123)",
-      400
+      400,
     );
   }
 
-  // Fail fast (and create nothing) when the account has no matching WhatsApp
-  // connected — the same error the send would raise anyway.
-  const { config } = await resolveWhatsAppConfig<{ id?: string; phone_number_id: string }>(
-    db,
-    accountId,
-    {
-      configId: whatsappConfigId,
-      strict: Boolean(whatsappConfigId),
-      select: 'id, phone_number_id, is_default, created_at',
-    }
-  );
+  const { config } = await resolveWhatsAppConfig(db, accountId, {
+    configId: whatsappConfigId,
+    strict: Boolean(whatsappConfigId),
+  });
   if (!config) {
     throw new SendMessageError(
       'whatsapp_not_configured',
       'WhatsApp not configured. Please set up your WhatsApp integration first.',
-      400
+      400,
     );
   }
 
-  // Audit user for created rows = the single account-wide default used
-  // by every public-API write (see resolveAuditUserId), so a contact
-  // created here is attributed identically to one created via
-  // POST /api/v1/contacts. resolveAuditUserId throws ContactError only
-  // if the owner can't be resolved — remap it to the send error family
-  // the callers already handle.
-  let ownerUserId: string;
-  try {
-    ownerUserId = await resolveAuditUserId(db, accountId);
-  } catch (err) {
-    if (err instanceof ContactError) {
-      throw new SendMessageError('db_error', err.message, err.status);
-    }
-    throw err;
-  }
+  const ownerUserId = await resolveAuditUserIdForWhatsapp(db, accountId);
 
-  // ---- contact -------------------------------------------------
-  let contactId: string;
-  let contactCreated = false;
+  const contactResult = await findOrCreateContactByPhone(
+    db,
+    accountId,
+    ownerUserId,
+    { phone, name },
+  );
 
-  const existing = await findExistingContact(db, accountId, sanitized);
-  if (existing) {
-    contactId = existing.id;
-  } else {
-    const { data: created, error: createErr } = await db
-      .from('contacts')
-      .insert({
-        account_id: accountId,
-        user_id: ownerUserId,
-        phone: sanitized,
-        name: name || sanitized,
-      })
-      .select('id')
-      .single();
-
-    if (createErr || !created) {
-      // Lost a race against a concurrent inbound/API create — the
-      // unique index (migration 022) rejected the duplicate. Re-resolve.
-      if (isUniqueViolation(createErr)) {
-        const raced = await findExistingContact(db, accountId, sanitized);
-        if (raced) {
-          contactId = raced.id;
-        } else {
-          throw new SendMessageError(
-            'db_error',
-            'Failed to create contact',
-            500
-          );
-        }
-      } else {
-        console.error(
-          '[resolve-conversation] contact create error:',
-          createErr
-        );
-        throw new SendMessageError('db_error', 'Failed to create contact', 500);
-      }
-    } else {
-      contactId = created.id;
-      contactCreated = true;
-    }
-  }
-
-  // ---- conversation -------------------------------------------
-  // One conversation per (account, contact) — same convention as the
-  // webhook. Order oldest-first and take one row rather than
-  // `.maybeSingle()`, which errors on ≥2 rows: if duplicates predate the
-  // unique index (migration 036), we resolve to the canonical survivor
-  // instead of falling through and creating yet another (issue #363).
   const conversation = await findOrCreateConversationRow(
     db,
     accountId,
-    contactId,
+    contactResult.id,
     ownerUserId,
-    config.id ?? null
+    config.id ?? null,
   );
 
   return {
     conversationId: conversation.id,
-    contactId,
-    contactCreated,
+    contactId: contactResult.id,
+    contactCreated: contactResult.created,
     conversationCreated: conversation.created,
   };
 }
 
-/**
- * Find (oldest-first) or create the single conversation for
- * `(accountId, contactId)`. Handles the unique-index race the same way
- * the inbound webhook does: on a 23505 from a concurrent create,
- * re-resolve the winning row rather than failing the send.
- */
 async function findOrCreateConversationRow(
-  db: SupabaseClient,
+  db: Db,
   accountId: string,
   contactId: string,
   ownerUserId: string,
-  whatsappConfigId: string | null
+  whatsappConfigId: string | null,
 ): Promise<{ id: string; created: boolean }> {
-  let findQuery = db
-    .from('conversations')
-    .select('id')
-    .eq('account_id', accountId)
-    .eq('contact_id', contactId);
-  if (whatsappConfigId) {
-    findQuery = findQuery.eq('whatsapp_config_id', whatsappConfigId);
-  }
-  const { data: existing, error: findErr } = await findQuery
-    .order('created_at', { ascending: true })
-    .limit(1);
+  const findExisting = async () => {
+    const conds = [
+      eq(conversations.accountId, accountId),
+      eq(conversations.contactId, contactId),
+    ];
+    if (whatsappConfigId) {
+      conds.push(eq(conversations.whatsappConfigId, whatsappConfigId));
+    }
+    const rows = await db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(and(...conds))
+      .orderBy(asc(conversations.createdAt))
+      .limit(1);
+    return rows[0]?.id ?? null;
+  };
 
-  if (findErr) {
+  try {
+    const existingId = await findExisting();
+    if (existingId) {
+      return { id: existingId, created: false };
+    }
+  } catch (findErr) {
     console.error('[resolve-conversation] conversation lookup error:', findErr);
     throw new SendMessageError('db_error', 'Failed to resolve conversation', 500);
   }
 
-  if (existing && existing.length > 0) {
-    return { id: existing[0].id, created: false };
-  }
+  try {
+    const [newConv] = await db
+      .insert(conversations)
+      .values({
+        accountId,
+        userId: ownerUserId,
+        contactId,
+        whatsappConfigId: whatsappConfigId ?? null,
+      })
+      .returning();
 
-  const { data: newConv, error: convErr } = await db
-    .from('conversations')
-    .insert({
-      account_id: accountId,
-      user_id: ownerUserId,
-      contact_id: contactId,
-      ...(whatsappConfigId ? { whatsapp_config_id: whatsappConfigId } : {}),
-    })
-    .select('id')
-    .single();
-
-  if (convErr || !newConv) {
+    if (newConv) {
+      publishRealtimeEvent(accountId, {
+        table: 'conversations',
+        eventType: 'INSERT',
+        new: serializeConversation(newConv),
+        old: {},
+      });
+      return { id: newConv.id, created: true };
+    }
+  } catch (convErr) {
     if (isUniqueViolation(convErr)) {
-      let racedQuery = db
-        .from('conversations')
-        .select('id')
-        .eq('account_id', accountId)
-        .eq('contact_id', contactId);
-      if (whatsappConfigId) {
-        racedQuery = racedQuery.eq('whatsapp_config_id', whatsappConfigId);
-      }
-      const { data: raced } = await racedQuery
-        .order('created_at', { ascending: true })
-        .limit(1);
-      if (raced && raced.length > 0) {
-        return { id: raced[0].id, created: false };
-      }
+      const racedId = await findExisting();
+      if (racedId) return { id: racedId, created: false };
     }
     console.error('[resolve-conversation] conversation create error:', convErr);
     throw new SendMessageError('db_error', 'Failed to create conversation', 500);
   }
 
-  return { id: newConv.id, created: true };
+  throw new SendMessageError('db_error', 'Failed to create conversation', 500);
 }

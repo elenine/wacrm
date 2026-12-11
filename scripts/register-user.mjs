@@ -1,17 +1,19 @@
 #!/usr/bin/env node
 
-import { stdin as input, stdout as output } from "node:process";
+import console from "node:console";
+import process, { stdin as input, stdout as output } from "node:process";
 import { createInterface } from "node:readline/promises";
-import { createClient } from "@supabase/supabase-js";
 
 import {
   ASSIGNABLE_ROLES,
   MIN_PASSWORD_LENGTH,
   USAGE_TEXT,
+  createNeonDb,
   listAccounts,
   loadEnvFiles,
   parseRegisterArgs,
   registerUser,
+  resetUserPassword,
 } from "./register-user-core.mjs";
 
 /**
@@ -60,7 +62,48 @@ async function promptHidden(promptText) {
   });
 }
 
-async function collectInteractiveInput(args, adminClient) {
+async function promptPasswordWithConfirmation(label = "Password") {
+  while (true) {
+    const first = await promptHidden(
+      `${label} (min ${MIN_PASSWORD_LENGTH} chars): `,
+    );
+    if (first.length < MIN_PASSWORD_LENGTH) {
+      console.error(
+        `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`,
+      );
+      continue;
+    }
+    const confirm = await promptHidden("Confirm password: ");
+    if (first !== confirm) {
+      console.error("Passwords do not match. Try again.");
+      continue;
+    }
+    return first;
+  }
+}
+
+async function collectResetInput(args) {
+  const rl = createInterface({ input, output });
+  try {
+    let email = args.email?.trim();
+    while (!email) {
+      email = (await rl.question("Email: ")).trim();
+      if (!email) console.error("Email cannot be empty.");
+    }
+
+    let password = args.password;
+    rl.pause();
+    if (!password) {
+      password = await promptPasswordWithConfirmation("New password");
+    }
+
+    return { email, password };
+  } finally {
+    rl.close();
+  }
+}
+
+async function collectInteractiveInput(args, db) {
   const rl = createInterface({ input, output });
   try {
     let fullName = args.fullName?.trim();
@@ -77,22 +120,8 @@ async function collectInteractiveInput(args, adminClient) {
 
     let password = args.password;
     rl.pause();
-    while (!password) {
-      const first = await promptHidden(
-        `Password (min ${MIN_PASSWORD_LENGTH} chars): `,
-      );
-      if (first.length < MIN_PASSWORD_LENGTH) {
-        console.error(
-          `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`,
-        );
-        continue;
-      }
-      const confirm = await promptHidden("Confirm password: ");
-      if (first !== confirm) {
-        console.error("Passwords do not match. Try again.");
-        continue;
-      }
-      password = first;
+    if (!password) {
+      password = await promptPasswordWithConfirmation("Password");
     }
 
     let accountId = args.accountId;
@@ -100,7 +129,7 @@ async function collectInteractiveInput(args, adminClient) {
     let role = args.role;
 
     if (!accountId && !accountName) {
-      const accounts = await listAccounts(adminClient);
+      const accounts = await listAccounts(db);
       if (accounts.length > 0) {
         console.log("\nTarget organization account:");
         console.log("  0) Create a new organization account (owner)");
@@ -187,64 +216,84 @@ async function main() {
     process.exit(0);
   }
 
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-
-  if (!supabaseUrl || !serviceRoleKey) {
+  const databaseUrl = process.env.DATABASE_URL?.trim();
+  if (!databaseUrl) {
     console.error(
-      "Missing NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY. Set them in .env.local or your shell environment.",
+      "Missing DATABASE_URL. Set it in .env.local or your shell environment.",
     );
     process.exit(1);
   }
 
-  const adminClient = createClient(supabaseUrl, serviceRoleKey, {
-    auth: {
-      autoRefreshToken: false,
-      persistSession: false,
-    },
-  });
+  const { db, pool } = createNeonDb(databaseUrl);
 
-  if (args.listAccounts) {
-    const accounts = await listAccounts(adminClient);
-    if (accounts.length === 0) {
-      console.log("No organization accounts found.");
-    } else {
-      console.log("Organization accounts:");
-      for (const acc of accounts) {
-        console.log(`  - ${acc.id}  ${acc.name}`);
+  try {
+    if (args.listAccounts) {
+      const accounts = await listAccounts(db);
+      if (accounts.length === 0) {
+        console.log("No organization accounts found.");
+      } else {
+        console.log("Organization accounts:");
+        for (const acc of accounts) {
+          console.log(`  - ${acc.id}  ${acc.name}`);
+        }
       }
+      return;
     }
-    process.exit(0);
+
+    const isInteractive = Boolean(input.isTTY && output.isTTY);
+
+    if (args.resetPassword) {
+      const resetInput = isInteractive
+        ? await collectResetInput(args)
+        : { email: args.email, password: args.password };
+
+      if (!isInteractive && (!resetInput.email || !resetInput.password)) {
+        console.error(
+          "Missing required flags in non-interactive mode: --email and --password are required with --reset-password.",
+        );
+        console.error("");
+        console.error(USAGE_TEXT);
+        process.exit(1);
+      }
+
+      const res = await resetUserPassword(db, resetInput);
+      console.log("\nPassword updated successfully:");
+      console.log(`  User ID:          ${res.userId}`);
+      console.log(`  Email:            ${res.email}`);
+      console.log(`  Revoked sessions: ${res.revokedSessions}`);
+      return;
+    }
+
+    const registrationInput = isInteractive
+      ? await collectInteractiveInput(args, db)
+      : args;
+
+    if (
+      !isInteractive &&
+      (!registrationInput.email ||
+        !registrationInput.password ||
+        !registrationInput.fullName)
+    ) {
+      console.error(
+        "Missing required flags in non-interactive mode: --name, --email, and --password are required.",
+      );
+      console.error("");
+      console.error(USAGE_TEXT);
+      process.exit(1);
+    }
+
+    const result = await registerUser(db, registrationInput);
+
+    console.log("\nUser registered successfully (email pre-confirmed):");
+    console.log(`  User ID:      ${result.userId}`);
+    console.log(`  Name:         ${result.fullName}`);
+    console.log(`  Email:        ${result.email}`);
+    console.log(`  Role:         ${result.role}`);
+    console.log(`  Account:      ${result.accountName} (${result.accountId})`);
+    console.log("  Sign in at:   /login");
+  } finally {
+    await pool.end();
   }
-
-  const isInteractive = Boolean(input.isTTY && output.isTTY);
-  const registrationInput = isInteractive
-    ? await collectInteractiveInput(args, adminClient)
-    : args;
-
-  if (
-    !isInteractive &&
-    (!registrationInput.email ||
-      !registrationInput.password ||
-      !registrationInput.fullName)
-  ) {
-    console.error(
-      "Missing required flags in non-interactive mode: --name, --email, and --password are required.",
-    );
-    console.error("");
-    console.error(USAGE_TEXT);
-    process.exit(1);
-  }
-
-  const result = await registerUser(adminClient, registrationInput);
-
-  console.log("\nUser registered successfully (email pre-confirmed):");
-  console.log(`  User ID:      ${result.userId}`);
-  console.log(`  Name:         ${result.fullName}`);
-  console.log(`  Email:        ${result.email}`);
-  console.log(`  Role:         ${result.role}`);
-  console.log(`  Account:      ${result.accountName} (${result.accountId})`);
-  console.log("  Sign in at:   /login");
 }
 
 main().catch((err) => {

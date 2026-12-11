@@ -1,7 +1,6 @@
 "use client";
 
-import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { Link, useLocation } from "@tanstack/react-router";
 import { useAuth } from "@/hooks/use-auth";
 import { LogOut, Menu, Settings as SettingsIcon, User } from "lucide-react";
 import {
@@ -43,11 +42,11 @@ interface HeaderProps {
   onOpenSidebar?: () => void;
 }
 
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 
 export function Header({ onOpenSidebar }: HeaderProps) {
   const t = useTranslations("Header");
-  const pathname = usePathname();
+  const pathname = useLocation({ select: (l) => l.pathname });
   const { profile, signOut } = useAuth();
   const titleKey = getPageTitleKey(pathname);
 
@@ -113,7 +112,8 @@ export function Header({ onOpenSidebar }: HeaderProps) {
           <DropdownMenuItem
             render={
               <Link
-                href="/settings?tab=profile"
+                to="/settings"
+                search={{ tab: "profile" }}
                 className="text-popover-foreground focus:bg-accent focus:text-accent-foreground"
               />
             }
@@ -124,7 +124,8 @@ export function Header({ onOpenSidebar }: HeaderProps) {
           <DropdownMenuItem
             render={
               <Link
-                href="/settings?tab=whatsapp"
+                to="/settings"
+                search={{ tab: "whatsapp" }}
                 className="text-popover-foreground focus:bg-accent focus:text-accent-foreground"
               />
             }

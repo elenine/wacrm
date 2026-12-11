@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
+import { apiFetch } from "@/lib/api-client";
 import { formatWhatsAppAccountLabel } from "@/lib/whatsapp/config-lookup";
 import { contactHandle } from "@/lib/whatsapp/wa-identity";
 import {
@@ -14,7 +14,7 @@ import type {
   MessageTemplate,
   WhatsAppAccountSummary,
 } from "@/types";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -85,35 +85,38 @@ export function NewChatDialog({
     [whatsappAccounts],
   );
 
-  useEffect(() => {
-    if (!open) return;
-    setSelectedConfigId((prev) =>
-      prev && whatsappAccounts.some((a) => a.id === prev) ? prev : defaultConfigId,
-    );
-  }, [open, defaultConfigId, whatsappAccounts]);
+  const effectiveConfigId =
+    selectedConfigId && whatsappAccounts.some((a) => a.id === selectedConfigId)
+      ? selectedConfigId
+      : defaultConfigId;
 
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
     (async () => {
       setLoading(true);
-      const supabase = createClient();
-      const [contactsRes, templatesRes] = await Promise.all([
-        supabase
-          .from("contacts")
-          .select("*")
-          .order("name", { ascending: true })
-          .limit(300),
-        supabase
-          .from("message_templates")
-          .select("*")
-          .eq("status", "APPROVED")
-          .order("created_at", { ascending: false }),
-      ]);
-      if (cancelled) return;
-      setContacts((contactsRes.data as Contact[]) ?? []);
-      setTemplates((templatesRes.data as MessageTemplate[]) ?? []);
-      setLoading(false);
+      try {
+        const [contactsRes, templatesRes] = await Promise.all([
+          apiFetch<{ contacts?: Contact[] }>("/api/contacts?limit=300"),
+          apiFetch<{ templates?: MessageTemplate[] }>(
+            "/api/whatsapp/templates?status=APPROVED",
+          ),
+        ]);
+        if (cancelled) return;
+        const sortedContacts = (contactsRes.contacts ?? [])
+          .slice()
+          .sort((a, b) => (a.name ?? "").localeCompare(b.name ?? ""));
+        setContacts(sortedContacts);
+        setTemplates(templatesRes.templates ?? []);
+      } catch (err) {
+        if (!cancelled) {
+          console.error("Failed to load contacts/templates for new chat:", err);
+          setContacts([]);
+          setTemplates([]);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
     })();
     return () => {
       cancelled = true;
@@ -123,6 +126,7 @@ export function NewChatDialog({
   function resetAll() {
     setContactSearch("");
     setSelectedContact(null);
+    setSelectedConfigId("");
     setSelectedTemplate(null);
     setParams([]);
     setHeaderText("");
@@ -135,8 +139,8 @@ export function NewChatDialog({
   }
 
   const selectedAccount = useMemo(
-    () => whatsappAccounts.find((a) => a.id === selectedConfigId) ?? null,
-    [whatsappAccounts, selectedConfigId],
+    () => whatsappAccounts.find((a) => a.id === effectiveConfigId) ?? null,
+    [whatsappAccounts, effectiveConfigId],
   );
 
   const filteredContacts = useMemo(() => {
@@ -156,16 +160,16 @@ export function NewChatDialog({
   }, [contacts, contactSearch]);
 
   const existingConversation = useMemo(() => {
-    if (!selectedContact || !selectedConfigId) return null;
+    if (!selectedContact || !effectiveConfigId) return null;
     return (
       conversations.find(
         (c) =>
           c.contact_id === selectedContact.id &&
-          (c.whatsapp_config_id === selectedConfigId ||
+          (c.whatsapp_config_id === effectiveConfigId ||
             (whatsappAccounts.length <= 1 && !c.whatsapp_config_id)),
       ) ?? null
     );
-  }, [conversations, selectedContact, selectedConfigId, whatsappAccounts.length]);
+  }, [conversations, selectedContact, effectiveConfigId, whatsappAccounts.length]);
 
   const availableTemplates = useMemo(() => {
     const wabaId = selectedAccount?.waba_id;
@@ -191,7 +195,7 @@ export function NewChatDialog({
 
   const canSend =
     !!selectedContact &&
-    !!selectedConfigId &&
+    !!effectiveConfigId &&
     !!selectedTemplate &&
     !!slots &&
     slots.bodyVars.every((_, i) => (params[i] ?? "").trim().length > 0) &&
@@ -208,7 +212,7 @@ export function NewChatDialog({
       buttonParams?: Record<number, string>;
     },
   ) {
-    if (!selectedContact || !selectedConfigId || sending) return;
+    if (!selectedContact || !effectiveConfigId || sending) return;
     setSending(true);
     try {
       const res = await fetch("/api/whatsapp/send", {
@@ -216,7 +220,7 @@ export function NewChatDialog({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           contact_id: selectedContact.id,
-          whatsapp_config_id: selectedConfigId,
+          whatsapp_config_id: effectiveConfigId,
           message_type: "template",
           template_name: template.name,
           template_language: template.language,
@@ -228,7 +232,10 @@ export function NewChatDialog({
           template_params: values.body,
         }),
       });
-      const payload = await res.json().catch(() => ({}));
+      const payload = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        conversation_id?: string;
+      };
       if (!res.ok) {
         throw new Error(payload?.error || `HTTP ${res.status}`);
       }
@@ -292,7 +299,7 @@ export function NewChatDialog({
                   {t("whatsappAccount")}
                 </Label>
                 <Select
-                  value={selectedConfigId}
+                  value={effectiveConfigId}
                   onValueChange={(val) => {
                     setSelectedConfigId(val || "");
                     setSelectedTemplate(null);

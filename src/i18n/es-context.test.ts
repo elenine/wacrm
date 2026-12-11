@@ -1,4 +1,4 @@
-import { createTranslator } from 'next-intl';
+import { createTranslator } from 'use-intl';
 import { format, formatDistance } from 'date-fns';
 import { describe, expect, it } from 'vitest';
 import messages from '../../messages/es.json';

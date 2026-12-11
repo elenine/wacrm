@@ -20,7 +20,6 @@
  * runtimes that don't keep timers alive across requests.
  */
 
-import { NextResponse } from 'next/server';
 import { getT } from '@/lib/i18n/translate';
 
 const t = getT('LibErrors');
@@ -97,6 +96,8 @@ export function checkRateLimit(
  * draft-ietf-httpapi-ratelimit-headers). Callers just `return` this.
  */
 export function getClientIp(request: Request): string {
+  const cfIp = request.headers.get('cf-connecting-ip')?.trim();
+  if (cfIp) return cfIp;
   const realIp = request.headers.get('x-real-ip')?.trim();
   if (realIp) return realIp;
   const forwardedFor = request.headers.get('x-forwarded-for');
@@ -111,9 +112,9 @@ export function getClientIp(request: Request): string {
   return 'unknown';
 }
 
-export function rateLimitResponse(result: RateLimitResult): NextResponse {
+export function rateLimitResponse(result: RateLimitResult): Response {
   const retryAfterSec = Math.max(1, Math.ceil((result.reset - Date.now()) / 1000));
-  return NextResponse.json(
+  return Response.json(
     {
       error: t('rateLimitExceeded'),
       retry_after_seconds: retryAfterSec,

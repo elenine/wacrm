@@ -1,27 +1,29 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Db } from '@/db';
+import { whatsappConfig } from '@/db/schema';
+
+vi.mock('drizzle-orm', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('drizzle-orm')>();
+  return {
+    ...actual,
+    eq: (col: { name?: string }, val: unknown) => ({ __op: 'eq', col: col?.name ?? String(col), val }),
+  };
+});
+
 import {
   handleTemplateWebhookChange,
   isTemplateWebhookField,
 } from './template-webhook';
 
-// Tiny mock that records the .update payload and the .eq filter for
-// inspection. Mirrors the surface this module actually uses on the
-// Supabase client — anything beyond throws, so unintended calls fail
-// loudly:
-//   message_templates: .update().eq().select()  → selectResult (then
-//                      retrySelectResult for the 2nd call, if given)
-//                      .insert()               → { error: insertError }
-//   whatsapp_config:   .select().eq()           → { data: configRows }
 type SelectResult = {
   data: { id: string }[] | null;
   error: { message: string; code?: string } | null;
 };
 
-function makeSupabaseStub(
+function makeDrizzleStub(
   selectResult: SelectResult = { data: [{ id: 'row-1' }], error: null },
   opts: {
-    configRows?: { account_id: string; user_id: string; is_default?: boolean }[];
+    configRows?: { accountId: string; userId: string; isDefault?: boolean; createdAt?: Date | null }[];
     insertError?: { message: string; code?: string } | null;
     retrySelectResult?: SelectResult;
   } = {},
@@ -31,68 +33,59 @@ function makeSupabaseStub(
     update?: Record<string, unknown>;
     filter?: { column: string; value: unknown };
     insert?: Record<string, unknown>;
-    select?: string;
+    select?: Record<string, unknown>;
   }[] = [];
   let updateCount = 0;
 
   const stub = {
-    from(table: string) {
-      const entry: (typeof calls)[number] = { table };
-      calls.push(entry);
-      if (table === 'whatsapp_config') {
+    select: (columns: Record<string, unknown>) => ({
+      from: (table: unknown) => {
+        const tableName = table === whatsappConfig ? 'whatsapp_config' : 'message_templates';
+        const entry: (typeof calls)[number] = { table: tableName, select: columns };
+        calls.push(entry);
         return {
-          select(columns: string) {
-            entry.select = columns;
+          where: (cond: { col?: string; val?: unknown }) => {
+            entry.filter = { column: cond?.col ?? '', value: cond?.val };
+            return Promise.resolve(opts.configRows ?? []);
+          },
+        };
+      },
+    }),
+    insert: () => ({
+      values: (row: Record<string, unknown>) => {
+        const entry: (typeof calls)[number] = { table: 'message_templates', insert: row };
+        calls.push(entry);
+        if (opts.insertError) {
+          return Promise.reject(opts.insertError);
+        }
+        return Promise.resolve([]);
+      },
+    }),
+    update: () => ({
+      set: (payload: Record<string, unknown>) => {
+        const entry: (typeof calls)[number] = { table: 'message_templates', update: payload };
+        calls.push(entry);
+        updateCount++;
+        const result =
+          updateCount > 1 && opts.retrySelectResult
+            ? opts.retrySelectResult
+            : selectResult;
+        return {
+          where: (cond: { col?: string; val?: unknown }) => {
+            entry.filter = { column: cond?.col ?? '', value: cond?.val };
             return {
-              eq(column: string, value: unknown) {
-                entry.filter = { column, value };
-                return Promise.resolve({
-                  data: opts.configRows ?? [],
-                  error: null,
-                });
+              returning: () => {
+                if (result.error) return Promise.reject(result.error);
+                return Promise.resolve(result.data ?? []);
               },
             };
           },
         };
-      }
-      return {
-        insert(row: Record<string, unknown>) {
-          entry.insert = row;
-          return Promise.resolve({ error: opts.insertError ?? null });
-        },
-        update(payload: Record<string, unknown>) {
-          entry.update = payload;
-          updateCount++;
-          const result =
-            updateCount > 1 && opts.retrySelectResult
-              ? opts.retrySelectResult
-              : selectResult;
-          return {
-            eq(column: string, value: unknown) {
-              entry.filter = { column, value };
-              return {
-                select() {
-                  return Promise.resolve(result);
-                },
-                then(
-                  onFulfilled: (
-                    v: { error: { message: string } | null },
-                  ) => unknown,
-                ) {
-                  // Allow `await supabase.update().eq()` (no .select()).
-                  return Promise.resolve({ error: result.error }).then(
-                    onFulfilled,
-                  );
-                },
-              };
-            },
-          };
-        },
-      };
-    },
+      },
+    }),
   };
 
-  return { stub: stub as unknown as SupabaseClient, calls };
+  return { stub: stub as unknown as Db, calls };
 }
 
 describe('isTemplateWebhookField', () => {
@@ -110,7 +103,7 @@ describe('isTemplateWebhookField', () => {
 });
 
 describe('handleTemplateWebhookChange — status update', () => {
-  let supabaseCalls: ReturnType<typeof makeSupabaseStub>['calls'];
+  let supabaseCalls: ReturnType<typeof makeDrizzleStub>['calls'];
 
   beforeEach(() => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -119,7 +112,7 @@ describe('handleTemplateWebhookChange — status update', () => {
   });
 
   it('flips status to APPROVED and clears any rejection_reason', async () => {
-    const { stub, calls } = makeSupabaseStub();
+    const { stub, calls } = makeDrizzleStub();
     supabaseCalls = calls;
     await handleTemplateWebhookChange(
       {
@@ -141,13 +134,13 @@ describe('handleTemplateWebhookChange — status update', () => {
     });
     expect(supabaseCalls[0].update).toEqual({
       status: 'APPROVED',
-      rejection_reason: null,
-      submission_error: null,
+      rejectionReason: null,
+      submissionError: null,
     });
   });
 
   it('persists the reason field on REJECTED', async () => {
-    const { stub, calls } = makeSupabaseStub();
+    const { stub, calls } = makeDrizzleStub();
     await handleTemplateWebhookChange(
       {
         field: 'message_template_status_update',
@@ -160,13 +153,13 @@ describe('handleTemplateWebhookChange — status update', () => {
       stub,
     );
     expect(calls[0].update?.status).toBe('REJECTED');
-    expect(calls[0].update?.rejection_reason).toBe(
+    expect(calls[0].update?.rejectionReason).toBe(
       'Template uses non-compliant language.',
     );
   });
 
   it('falls back to a generic reason when REJECTED has no `reason`', async () => {
-    const { stub, calls } = makeSupabaseStub();
+    const { stub, calls } = makeDrizzleStub();
     await handleTemplateWebhookChange(
       {
         field: 'message_template_status_update',
@@ -174,11 +167,11 @@ describe('handleTemplateWebhookChange — status update', () => {
       },
       stub,
     );
-    expect(calls[0].update?.rejection_reason).toBe('Rejected by Meta');
+    expect(calls[0].update?.rejectionReason).toBe('Rejected by Meta');
   });
 
   it('maps REINSTATED to APPROVED and clears the old rejection', async () => {
-    const { stub, calls } = makeSupabaseStub();
+    const { stub, calls } = makeDrizzleStub();
     await handleTemplateWebhookChange(
       {
         field: 'message_template_status_update',
@@ -188,15 +181,15 @@ describe('handleTemplateWebhookChange — status update', () => {
     );
     expect(calls[0].update).toEqual({
       status: 'APPROVED',
-      rejection_reason: null,
-      submission_error: null,
+      rejectionReason: null,
+      submissionError: null,
     });
   });
 
   it.each(['FLAGGED', 'LIMIT_EXCEEDED', 'LOCKED', 'ARCHIVED', 'SOMETHING_NEW'])(
     'leaves the row untouched on %s, which is not a status we track',
     async (event) => {
-      const { stub, calls } = makeSupabaseStub();
+      const { stub, calls } = makeDrizzleStub();
       await handleTemplateWebhookChange(
         {
           field: 'message_template_status_update',
@@ -210,7 +203,7 @@ describe('handleTemplateWebhookChange — status update', () => {
 
   it('keeps the rejection reason when a template is paused or disabled', async () => {
     for (const event of ['PAUSED', 'DISABLED', 'IN_APPEAL']) {
-      const { stub, calls } = makeSupabaseStub();
+      const { stub, calls } = makeDrizzleStub();
       await handleTemplateWebhookChange(
         {
           field: 'message_template_status_update',
@@ -223,7 +216,7 @@ describe('handleTemplateWebhookChange — status update', () => {
   });
 
   it('maps DELETED to PENDING_DELETION', async () => {
-    const { stub, calls } = makeSupabaseStub();
+    const { stub, calls } = makeDrizzleStub();
     await handleTemplateWebhookChange(
       {
         field: 'message_template_status_update',
@@ -235,7 +228,7 @@ describe('handleTemplateWebhookChange — status update', () => {
   });
 
   it('normalises PENDING_REVIEW → PENDING', async () => {
-    const { stub, calls } = makeSupabaseStub();
+    const { stub, calls } = makeDrizzleStub();
     await handleTemplateWebhookChange(
       {
         field: 'message_template_status_update',
@@ -247,7 +240,7 @@ describe('handleTemplateWebhookChange — status update', () => {
   });
 
   it('logs and exits when meta_template_id is missing (no UPDATE issued)', async () => {
-    const { stub, calls } = makeSupabaseStub();
+    const { stub, calls } = makeDrizzleStub();
     await handleTemplateWebhookChange(
       {
         field: 'message_template_status_update',
@@ -260,7 +253,7 @@ describe('handleTemplateWebhookChange — status update', () => {
 
   it('logs a warning when the row is unknown locally and no WABA id was passed', async () => {
     const warn = vi.spyOn(console, 'warn');
-    const { stub, calls } = makeSupabaseStub({ data: [], error: null });
+    const { stub, calls } = makeDrizzleStub({ data: [], error: null });
     await handleTemplateWebhookChange(
       {
         field: 'message_template_status_update',
@@ -282,7 +275,7 @@ describe('handleTemplateWebhookChange — status update', () => {
 });
 
 describe('handleTemplateWebhookChange — unknown template stub (#534)', () => {
-  const CONFIG = { account_id: 'acc-1', user_id: 'admin-1' };
+  const CONFIG = { accountId: 'acc-1', userId: 'admin-1' };
 
   beforeEach(() => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -291,7 +284,7 @@ describe('handleTemplateWebhookChange — unknown template stub (#534)', () => {
   });
 
   it('inserts a stub row for a 0-row status update when exactly one config matches the WABA', async () => {
-    const { stub, calls } = makeSupabaseStub(
+    const { stub, calls } = makeDrizzleStub(
       { data: [], error: null },
       { configRows: [CONFIG] },
     );
@@ -314,24 +307,29 @@ describe('handleTemplateWebhookChange — unknown template stub (#534)', () => {
       'whatsapp_config', // resolve the tenant
       'message_templates', // the stub INSERT
     ]);
-    expect(calls[1].select).toBe('account_id, user_id, is_default, created_at');
+    expect(Object.keys(calls[1].select ?? {})).toEqual([
+      'accountId',
+      'userId',
+      'isDefault',
+      'createdAt',
+    ]);
     expect(calls[1].filter).toEqual({ column: 'waba_id', value: 'WABA-1' });
     expect(calls[2].insert).toEqual({
-      account_id: 'acc-1',
-      user_id: 'admin-1',
-      waba_id: 'WABA-1',
-      meta_template_id: '555',
+      accountId: 'acc-1',
+      userId: 'admin-1',
+      wabaId: 'WABA-1',
+      metaTemplateId: '555',
       name: 'created_in_meta',
       language: 'de',
-      body_text: '',
+      bodyText: '',
       status: 'APPROVED',
-      rejection_reason: null,
-      submission_error: null,
+      rejectionReason: null,
+      submissionError: null,
     });
   });
 
   it('carries the rejection reason into the stub on REJECTED and defaults language to en_US', async () => {
-    const { stub, calls } = makeSupabaseStub(
+    const { stub, calls } = makeDrizzleStub(
       { data: [], error: null },
       { configRows: [CONFIG] },
     );
@@ -350,14 +348,14 @@ describe('handleTemplateWebhookChange — unknown template stub (#534)', () => {
     );
     expect(calls[2].insert).toMatchObject({
       status: 'REJECTED',
-      rejection_reason: 'INVALID_FORMAT',
+      rejectionReason: 'INVALID_FORMAT',
       language: 'en_US',
     });
   });
 
   it('warns with the WABA id and inserts nothing when no config matches', async () => {
     const warn = vi.spyOn(console, 'warn');
-    const { stub, calls } = makeSupabaseStub(
+    const { stub, calls } = makeDrizzleStub(
       { data: [], error: null },
       { configRows: [] },
     );
@@ -384,10 +382,10 @@ describe('handleTemplateWebhookChange — unknown template stub (#534)', () => {
 
   it('refuses to guess the tenant when several configs share the WABA id', async () => {
     const warn = vi.spyOn(console, 'warn');
-    const { stub, calls } = makeSupabaseStub(
+    const { stub, calls } = makeDrizzleStub(
       { data: [], error: null },
       {
-        configRows: [CONFIG, { account_id: 'acc-2', user_id: 'admin-2' }],
+        configRows: [CONFIG, { accountId: 'acc-2', userId: 'admin-2' }],
       },
     );
     await handleTemplateWebhookChange(
@@ -408,12 +406,12 @@ describe('handleTemplateWebhookChange — unknown template stub (#534)', () => {
 
   it('creates a stub when several phone numbers in the SAME account share the WABA id', async () => {
     const warn = vi.spyOn(console, 'warn');
-    const { stub, calls } = makeSupabaseStub(
+    const { stub, calls } = makeDrizzleStub(
       { data: [], error: null },
       {
         configRows: [
-          { account_id: 'acc-1', user_id: 'admin-1', is_default: false },
-          { account_id: 'acc-1', user_id: 'admin-1', is_default: true },
+          { accountId: 'acc-1', userId: 'admin-1', isDefault: false },
+          { accountId: 'acc-1', userId: 'admin-1', isDefault: true },
         ],
       },
     );
@@ -431,16 +429,16 @@ describe('handleTemplateWebhookChange — unknown template stub (#534)', () => {
     );
     expect(calls.some((c) => c.insert)).toBe(true);
     expect(calls[2].insert).toMatchObject({
-      account_id: 'acc-1',
-      waba_id: 'WABA-1',
+      accountId: 'acc-1',
+      wabaId: 'WABA-1',
       name: 'shared_same_account',
     });
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('inserts a stub with quality_score (and no status) for a 0-row quality update', async () => {
+  it('inserts a stub with qualityScore (and no status) for a 0-row quality update', async () => {
     const warn = vi.spyOn(console, 'warn');
-    const { stub, calls } = makeSupabaseStub(
+    const { stub, calls } = makeDrizzleStub(
       { data: [], error: null },
       { configRows: [CONFIG] },
     );
@@ -458,16 +456,16 @@ describe('handleTemplateWebhookChange — unknown template stub (#534)', () => {
       },
       stub,
     );
-    expect(calls[0].update).toEqual({ quality_score: 'RED' });
+    expect(calls[0].update).toEqual({ qualityScore: 'RED' });
     expect(calls[2].insert).toEqual({
-      account_id: 'acc-1',
-      user_id: 'admin-1',
-      waba_id: 'WABA-1',
-      meta_template_id: '559',
+      accountId: 'acc-1',
+      userId: 'admin-1',
+      wabaId: 'WABA-1',
+      metaTemplateId: '559',
       name: 'created_in_meta',
       language: 'en_US',
-      body_text: '',
-      quality_score: 'RED',
+      bodyText: '',
+      qualityScore: 'RED',
     });
     // `status` is deliberately absent — the column default applies.
     expect(calls[2].insert).not.toHaveProperty('status');
@@ -476,7 +474,7 @@ describe('handleTemplateWebhookChange — unknown template stub (#534)', () => {
 
   it('warns (with the WABA id) on a 0-row quality update when the tenant cannot be resolved', async () => {
     const warn = vi.spyOn(console, 'warn');
-    const { stub, calls } = makeSupabaseStub(
+    const { stub, calls } = makeDrizzleStub(
       { data: [], error: null },
       { configRows: [] },
     );
@@ -499,7 +497,7 @@ describe('handleTemplateWebhookChange — unknown template stub (#534)', () => {
 
   it('retries the update once when the stub insert hits a unique violation', async () => {
     const warn = vi.spyOn(console, 'warn');
-    const { stub, calls } = makeSupabaseStub(
+    const { stub, calls } = makeDrizzleStub(
       { data: [], error: null },
       {
         configRows: [CONFIG],
@@ -531,7 +529,7 @@ describe('handleTemplateWebhookChange — unknown template stub (#534)', () => {
 
   it('does not create a stub when the event has no template name', async () => {
     const warn = vi.spyOn(console, 'warn');
-    const { stub, calls } = makeSupabaseStub(
+    const { stub, calls } = makeDrizzleStub(
       { data: [], error: null },
       { configRows: [CONFIG] },
     );
@@ -549,8 +547,8 @@ describe('handleTemplateWebhookChange — unknown template stub (#534)', () => {
 });
 
 describe('handleTemplateWebhookChange — quality update', () => {
-  it('sets quality_score from new_quality_score', async () => {
-    const { stub, calls } = makeSupabaseStub();
+  it('sets qualityScore from new_quality_score', async () => {
+    const { stub, calls } = makeDrizzleStub();
     await handleTemplateWebhookChange(
       {
         field: 'message_template_quality_update',
@@ -562,7 +560,7 @@ describe('handleTemplateWebhookChange — quality update', () => {
       },
       stub,
     );
-    expect(calls[0].update).toEqual({ quality_score: 'YELLOW' });
+    expect(calls[0].update).toEqual({ qualityScore: 'YELLOW' });
     expect(calls[0].filter).toEqual({
       column: 'meta_template_id',
       value: '99',
@@ -570,7 +568,7 @@ describe('handleTemplateWebhookChange — quality update', () => {
   });
 
   it('stores null for unrecognised quality scores', async () => {
-    const { stub, calls } = makeSupabaseStub();
+    const { stub, calls } = makeDrizzleStub();
     await handleTemplateWebhookChange(
       {
         field: 'message_template_quality_update',
@@ -581,14 +579,14 @@ describe('handleTemplateWebhookChange — quality update', () => {
       },
       stub,
     );
-    expect(calls[0].update).toEqual({ quality_score: null });
+    expect(calls[0].update).toEqual({ qualityScore: null });
   });
 });
 
 describe('handleTemplateWebhookChange — components update', () => {
   it('is an info-log no-op (does not write to DB)', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
-    const { stub, calls } = makeSupabaseStub();
+    const { stub, calls } = makeDrizzleStub();
     await handleTemplateWebhookChange(
       {
         field: 'message_template_components_update',
@@ -606,7 +604,7 @@ describe('handleTemplateWebhookChange — components update', () => {
 
 describe('handleTemplateWebhookChange — unknown field', () => {
   it('is a defensive no-op', async () => {
-    const { stub, calls } = makeSupabaseStub();
+    const { stub, calls } = makeDrizzleStub();
     await handleTemplateWebhookChange(
       // Pretend Meta added a new template_* field we don't know about.
       // The route handler pre-filters via isTemplateWebhookField, but

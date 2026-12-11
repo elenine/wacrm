@@ -30,7 +30,7 @@ import { AI_PROVIDER_DEFAULT_MODEL } from '@/lib/ai/defaults';
 import type { AiProvider } from '@/lib/ai/types';
 import type { AccountMember } from '@/types';
 import { fetchAccountMembers, memberLabel } from '@/lib/account/members';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from "use-intl";
 import { invalidateAiAccountStatus } from '@/lib/ai/account-status-cache';
 
 const MASKED_KEY = '••••••••••••••••';
@@ -89,7 +89,20 @@ export function AiConfig() {
     setLoading(true);
     try {
       const res = await fetch('/api/ai/config');
-      const data = await res.json();
+      const data = (await res.json()) as {
+        error?: string;
+        configured?: boolean;
+        provider: AiProvider;
+        model: string;
+        base_url?: string | null;
+        system_prompt?: string | null;
+        is_active: boolean;
+        auto_reply_enabled: boolean;
+        auto_reply_max_per_conversation?: number | null;
+        handoff_agent_id?: string | null;
+        has_key?: boolean;
+        has_embeddings_key?: boolean;
+      };
       if (!res.ok) {
         toast.error(data.error ?? t('loadFailed'));
         return;
@@ -172,7 +185,7 @@ export function AiConfig() {
           api_key: keyPayload(),
         }),
       });
-      const data = await res.json();
+      const data = (await res.json()) as { error?: string };
       if (res.ok) toast.success(t('testSuccess'));
       else toast.error(data.error ?? t('testRejected'));
     } catch {
@@ -202,7 +215,7 @@ export function AiConfig() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(buildBody()),
       });
-      const data = await res.json();
+      const data = (await res.json()) as { error?: string };
       if (res.ok) {
         invalidateAiAccountStatus();
         toast.success(t('saveSuccess'));
@@ -237,7 +250,7 @@ export function AiConfig() {
         setSystemPrompt('');
         setHandoffAgentId('');
       } else {
-        const data = await res.json();
+        const data = (await res.json()) as { error?: string };
         toast.error(data.error ?? t('removeFailed'));
       }
     } catch {

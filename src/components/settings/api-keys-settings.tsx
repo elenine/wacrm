@@ -40,7 +40,7 @@ import {
   SCOPE_DESCRIPTIONS,
   type ApiScope,
 } from '@/lib/api-keys/scopes';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from "use-intl";
 import { SettingsPanelHead } from './settings-panel-head';
 
 interface ApiKey {
@@ -82,7 +82,9 @@ export function ApiKeysSettings() {
     try {
       const res = await fetch('/api/account/api-keys', { cache: 'no-store' });
       if (!res.ok) {
-        const payload = await res.json().catch(() => ({}));
+        const payload = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
         toast.error(payload.error || t('loadFailed'));
         return;
       }
@@ -107,7 +109,9 @@ export function ApiKeysSettings() {
         method: 'DELETE',
       });
       if (!res.ok) {
-        const payload = await res.json().catch(() => ({}));
+        const payload = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
         toast.error(payload.error || t('revokeFailed'));
         return;
       }
@@ -322,7 +326,10 @@ function CreateKeyDialog({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: trimmed, scopes }),
       });
-      const payload = await res.json().catch(() => ({}));
+      const payload = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        plaintext?: string;
+      };
       if (!res.ok) {
         toast.error(payload.error || t('createError'));
         return;

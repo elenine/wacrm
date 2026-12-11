@@ -1,8 +1,8 @@
 'use client'
 
-import Link from 'next/link'
+import { Link } from '@tanstack/react-router'
 import { Check } from 'lucide-react'
-import { useTranslations } from 'next-intl'
+import { useTranslations } from "use-intl"
 
 import { buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -53,7 +53,8 @@ export function SetupChecklist({ setup }: { setup: OverviewSetup }) {
                 </div>
                 {!s.done ? (
                   <Link
-                    href={s.href}
+                    to={s.href.split('?')[0] as never}
+                    search={(s.href.includes('?') ? Object.fromEntries(new URLSearchParams(s.href.split('?')[1])) : undefined) as never}
                     className={buttonVariants({ variant: s.id === nextId ? 'default' : 'outline', size: 'sm' })}
                   >
                     {t(`steps.${s.id}.action`)}
@@ -68,7 +69,7 @@ export function SetupChecklist({ setup }: { setup: OverviewSetup }) {
         <CardContent className="py-8 text-center">
           <p className="text-sm font-semibold text-foreground">{t('previewTitle')}</p>
           <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">{t('previewHint')}</p>
-          <Link href="/inbox" className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'mt-4')}>
+          <Link to="/inbox" className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'mt-4')}>
             {t('previewAction')}
           </Link>
         </CardContent>

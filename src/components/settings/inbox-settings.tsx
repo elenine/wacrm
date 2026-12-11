@@ -3,9 +3,9 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Loader2, Timer } from "lucide-react";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 
-import { createClient } from "@/lib/supabase/client";
+import { apiFetch } from "@/lib/api-client";
 import { useAuth } from "@/hooks/use-auth";
 import { parseReplyTarget } from "@/lib/settings/reply-target";
 import { Button } from "@/components/ui/button";
@@ -30,19 +30,20 @@ export function InboxSettings() {
   useEffect(() => {
     if (!accountId) return;
     let cancelled = false;
-    createClient()
-      .from("accounts")
-      .select("reply_target_minutes")
-      .eq("id", accountId)
-      .maybeSingle()
-      .then(({ data, error }) => {
+    apiFetch<{ account?: { reply_target_minutes?: number } }>("/api/account")
+      .then((data) => {
         if (cancelled) return;
-        if (error || !data) {
+        const minutes = data.account?.reply_target_minutes;
+        if (typeof minutes !== "number") {
           toast.error(t("loadFailed"));
           return;
         }
-        setSaved(data.reply_target_minutes);
-        setDraft(String(data.reply_target_minutes));
+        setSaved(minutes);
+        setDraft(String(minutes));
+      })
+      .catch(() => {
+        if (cancelled) return;
+        toast.error(t("loadFailed"));
       });
     return () => {
       cancelled = true;
@@ -55,17 +56,18 @@ export function InboxSettings() {
   async function handleSave() {
     if (!accountId || parsed === null || !dirty) return;
     setSaving(true);
-    const { error } = await createClient()
-      .from("accounts")
-      .update({ reply_target_minutes: parsed })
-      .eq("id", accountId);
-    setSaving(false);
-    if (error) {
+    try {
+      await apiFetch("/api/account", {
+        method: "PATCH",
+        body: JSON.stringify({ reply_target_minutes: parsed }),
+      });
+      setSaved(parsed);
+      toast.success(t("saveSuccess"));
+    } catch {
       toast.error(t("saveFailed"));
-      return;
+    } finally {
+      setSaving(false);
     }
-    setSaved(parsed);
-    toast.success(t("saveSuccess"));
   }
 
   const disabled = !canEditSettings || profileLoading || saved === null;

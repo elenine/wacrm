@@ -1,21 +1,7 @@
-// ============================================================
-// Template body resolution — the local `message_templates` row for a
-// send, and the substituted body text we persist alongside it.
-//
-// Every path that sends a template needs the same two things:
-//
-//   1. the row (for the send-builder's header/button components), and
-//   2. the rendered body, so `messages.content_text` carries the text
-//      the customer actually received rather than NULL (issue #483).
-//
-// Both used to be done ad hoc per caller — the dashboard composer
-// rendered the body client-side and posted it as `content_text`, while
-// the public API and the automation engine stored nothing, so their
-// sends landed in the Inbox as empty bubbles.
-// ============================================================
-
-import type { SupabaseClient } from '@supabase/supabase-js';
-
+import { and, eq } from 'drizzle-orm';
+import type { Db } from '@/db';
+import { messageTemplates } from '@/db/schema';
+import { serializeTemplate } from '@/db/serializers';
 import { isMessageTemplate } from '@/lib/whatsapp/template-row-guard';
 import { extractTemplateVariables } from '@/lib/whatsapp/template-validators';
 import type { MessageTemplate } from '@/types';
@@ -43,14 +29,14 @@ export function renderTemplateBody(body: string, params: string[]): string {
  */
 export function templateBodyParams(
   templateParams?: string[] | null,
-  templateMessageParams?: unknown
+  templateMessageParams?: unknown,
 ): string[] {
   const structured =
     templateMessageParams &&
     typeof templateMessageParams === 'object' &&
     Array.isArray((templateMessageParams as { body?: unknown }).body)
       ? ((templateMessageParams as { body: unknown[] }).body.filter(
-          (v): v is string => typeof v === 'string'
+          (v): v is string => typeof v === 'string',
         ) as string[])
       : null;
 
@@ -74,9 +60,7 @@ export interface ResolvedTemplate {
   malformed: boolean;
   /**
    * The language code to send to Meta: the caller's when they named
-   * one, otherwise the matched row's, otherwise `en_US`. Callers that
-   * pinned `en_US` unconditionally could not send an `en` template at
-   * all — Meta rejects the pair as a missing translation.
+   * one, otherwise the matched row's, otherwise `en_US`.
    */
   language: string;
 }
@@ -84,39 +68,28 @@ export interface ResolvedTemplate {
 /**
  * Look up the `message_templates` row for a send, tolerant of the
  * `en` / `en_US` split.
- *
- * The old lookup was `.eq('language', requested || 'en_US')`. Templates
- * synced from Meta commonly carry the bare `en`, so a caller that
- * omitted the language matched no row: no header components, and no
- * body to persist. Matching falls back through
- * exact → same base language → a sensible default.
  */
 export async function resolveTemplateRow(
-  db: SupabaseClient,
+  db: Db,
   accountId: string,
   templateName: string,
   requestedLanguage?: string | null,
-  wabaId?: string | null
+  wabaId?: string | null,
 ): Promise<ResolvedTemplate> {
-  const { data } = await db
-    .from('message_templates')
-    .select('*')
-    .eq('account_id', accountId)
-    .eq('name', templateName);
+  const data = await db
+    .select()
+    .from(messageTemplates)
+    .where(
+      and(
+        eq(messageTemplates.accountId, accountId),
+        eq(messageTemplates.name, templateName),
+      ),
+    );
 
-  // Sorted here rather than with `.order()` so the only query-builder
-  // surface this helper depends on is select + eq — the same shape the
-  // callers' existing fakes implement.
-  const allRows = ((Array.isArray(data) ? data : []) as {
-    language?: string;
-    waba_id?: string | null;
-  }[])
-    .slice()
+  const allRows = data
+    .map(serializeTemplate)
     .sort((a, b) => (a.language ?? '').localeCompare(b.language ?? ''));
 
-  // When a specific WABA is targeted, prefer templates belonging to that
-  // WABA, falling back only to legacy rows with waba_id = null — never
-  // pick a template from a different WABA.
   const rows = wabaId
     ? (() => {
         const exactWaba = allRows.filter((r) => r.waba_id === wabaId);
@@ -132,18 +105,16 @@ export async function resolveTemplateRow(
     return { row: null, malformed: false, language: fallbackLanguage };
   }
 
-  const pick = (): { language?: string } | undefined => {
+  const pick = () => {
     if (requestedLanguage) {
       const wanted = requestedLanguage.toLowerCase();
       const exact = rows.find((r) => r.language?.toLowerCase() === wanted);
       if (exact) return exact;
       const wantedBase = baseLanguage(requestedLanguage);
       return rows.find(
-        (r) => r.language && baseLanguage(r.language) === wantedBase
+        (r) => r.language && baseLanguage(r.language) === wantedBase,
       );
     }
-    // No language asked for: prefer the historical default, then the
-    // bare form Meta's sync produces, then whatever exists.
     return (
       rows.find((r) => r.language === 'en_US') ??
       rows.find((r) => r.language === 'en') ??
@@ -153,9 +124,6 @@ export async function resolveTemplateRow(
 
   const chosen = pick();
   if (!chosen) {
-    // Rows exist but none in the requested language — the caller pinned
-    // a translation this account hasn't synced. Send it anyway; Meta is
-    // the authority on which translations are approved.
     return { row: null, malformed: false, language: fallbackLanguage };
   }
 
@@ -170,20 +138,10 @@ export async function resolveTemplateRow(
   };
 }
 
-/**
- * The text to persist as `messages.content_text` for a template send.
- *
- * `callerText` wins when supplied — the dashboard composer renders the
- * body client-side and posts it, and it knows about header/button
- * values this function doesn't. Otherwise the body is rendered from the
- * local row. Null only when the account has no local copy of the
- * template, which is the one case where we genuinely don't know what
- * the customer saw.
- */
 export function templateContentText(
   row: MessageTemplate | null,
   params: string[],
-  callerText?: string | null
+  callerText?: string | null,
 ): string | null {
   if (callerText) return callerText;
   if (!row?.body_text) return null;
@@ -192,7 +150,7 @@ export function templateContentText(
 
 export function templateHeaderMediaUrl(
   row: MessageTemplate | null,
-  templateMessageParams?: unknown
+  templateMessageParams?: unknown,
 ): string | null {
   if (!row?.header_type || row.header_type === 'text') return null;
   const params =

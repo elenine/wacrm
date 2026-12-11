@@ -1,9 +1,9 @@
 'use client'
 
-import Link from 'next/link'
+import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { AlertTriangle, CheckCircle2, XCircle } from 'lucide-react'
-import { useFormatter, useTranslations } from 'next-intl'
+import { useFormatter, useTranslations } from "use-intl"
 
 import { buttonVariants } from '@/components/ui/button'
 import {
@@ -65,7 +65,7 @@ export function CampaignsCard({ data }: { data: DashboardOverview | null }) {
         <CardTitle>{t('title')}</CardTitle>
         <CardDescription>{t('description')}</CardDescription>
         <CardAction>
-          <Link href="/broadcasts" className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
+          <Link to="/broadcasts" className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
             {t('link')}
           </Link>
         </CardAction>
@@ -77,7 +77,8 @@ export function CampaignsCard({ data }: { data: DashboardOverview | null }) {
           <>
             {b ? (
               <Link
-                href={`/broadcasts/${b.id}`}
+                to="/broadcasts/$id"
+                params={{ id: b.id }}
                 className="block rounded-lg pb-3 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 <div className="flex items-baseline justify-between gap-3 text-sm">

@@ -1,26 +1,9 @@
-import type { SupabaseClient } from '@supabase/supabase-js'
-import { getT } from '@/lib/i18n/translate'
+import { and, eq } from 'drizzle-orm';
+import type { Db } from '@/db';
+import { conversations } from '@/db/schema';
+import { getT } from '@/lib/i18n/translate';
 
-const t = getT('LibErrors')
-
-// ------------------------------------------------------------
-// Conversation tenancy guard for the service-role send paths.
-//
-// Both engines persist an outbound message as `messages.insert({
-// conversation_id })` plus a `conversations` preview update, through
-// the service-role client — so RLS does not scope either write, and an
-// INSERT has no `WHERE` clause to hang a tenancy predicate off.
-//
-// The engines already refuse a contact outside the account. A
-// conversation id was taken on trust, which is what made
-// GHSA-m4fx-g6pr-hrw8 exploitable: the manual trigger at
-// POST /api/automations/engine copies `body.context` verbatim into the
-// run, so `context.conversation_id` is caller-controlled, and a known
-// foreign UUID wrote a message row into another tenant's thread.
-//
-// Callers check here before the Meta call rather than after: once Meta
-// has the message it is delivered, and there is nothing left to undo.
-// ------------------------------------------------------------
+const t = getT('LibErrors');
 
 /**
  * Throw unless `conversationId` is a conversation of `accountId`.
@@ -32,24 +15,37 @@ const t = getT('LibErrors')
  * whether a given UUID exists.
  */
 export async function assertConversationInAccount(
-  db: SupabaseClient,
+  db: Db,
   conversationId: string,
   accountId: string,
 ): Promise<{ id: string; whatsapp_config_id: string | null }> {
-  const { data, error } = await db
-    .from('conversations')
-    .select('id, whatsapp_config_id')
-    .eq('id', conversationId)
-    .eq('account_id', accountId)
-    .maybeSingle()
-  if (error) {
-    throw new Error(t('send.conversationLookupFailed', { message: error.message }))
+  let row: { id: string; whatsappConfigId: string | null } | undefined;
+  try {
+    const rows = await db
+      .select({
+        id: conversations.id,
+        whatsappConfigId: conversations.whatsappConfigId,
+      })
+      .from(conversations)
+      .where(
+        and(
+          eq(conversations.id, conversationId),
+          eq(conversations.accountId, accountId),
+        ),
+      )
+      .limit(1);
+    row = rows[0];
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(t('send.conversationLookupFailed', { message }));
   }
-  if (!data) {
-    throw new Error(t('send.conversationNotFound'))
+
+  if (!row) {
+    throw new Error(t('send.conversationNotFound'));
   }
+
   return {
-    id: data.id as string,
-    whatsapp_config_id: (data.whatsapp_config_id as string | null | undefined) ?? null,
-  }
+    id: row.id,
+    whatsapp_config_id: row.whatsappConfigId ?? null,
+  };
 }

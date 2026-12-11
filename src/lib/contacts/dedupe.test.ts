@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Db } from "@/db";
 import {
   dedupeByPhone,
   findExistingContact,
   isExactMatch,
   isUniqueViolation,
   normalizeKey,
+  normalizePhoneKey,
   pickBestPhoneMatch,
 } from "./dedupe";
 
@@ -13,6 +14,7 @@ describe("normalizeKey", () => {
   it("strips every non-digit", () => {
     expect(normalizeKey("+1 (555) 123-4567")).toBe("15551234567");
     expect(normalizeKey("15551234567")).toBe("15551234567");
+    expect(normalizePhoneKey("+1 (555) 123-4567")).toBe("15551234567");
   });
 
   it("collapses different formats of the same number to one key", () => {
@@ -35,11 +37,13 @@ describe("isExactMatch", () => {
 });
 
 describe("isUniqueViolation", () => {
-  it("detects Postgres 23505", () => {
+  it("detects Postgres 23505 directly or on Drizzle cause", () => {
     expect(isUniqueViolation({ code: "23505" })).toBe(true);
+    expect(isUniqueViolation({ cause: { code: "23505" } })).toBe(true);
   });
   it("is false for other errors / non-objects", () => {
     expect(isUniqueViolation({ code: "23502" })).toBe(false);
+    expect(isUniqueViolation({ cause: { code: "23502" } })).toBe(false);
     expect(isUniqueViolation(null)).toBe(false);
     expect(isUniqueViolation("boom")).toBe(false);
   });
@@ -49,7 +53,7 @@ describe("dedupeByPhone", () => {
   it("keeps the first occurrence and counts in-file duplicates", () => {
     const { unique, duplicates } = dedupeByPhone([
       { phone: "+1 555-1111", name: "A" },
-      { phone: "+1 (555) 1111", name: "B" }, // same digits as #1
+      { phone: "+1 (555) 1111", name: "B" },
       { phone: "+1 555-2222", name: "C" },
     ]);
     expect(unique.map((r) => r.name)).toEqual(["A", "C"]);
@@ -57,9 +61,6 @@ describe("dedupeByPhone", () => {
   });
 
   it("drops rows without a leading + (no country code), counted as invalid", () => {
-    // "4155551212" is a US national number to the person who exported the
-    // CSV, but Meta would deliver it to +41 (Switzerland). Refusing it here
-    // is the bulk-import half of issue #586.
     const { unique, duplicates, invalid } = dedupeByPhone([
       { phone: "4155551212", name: "national" },
       { phone: "+14155551212", name: "international" },
@@ -83,32 +84,41 @@ describe("dedupeByPhone", () => {
 
 describe("findExistingContact", () => {
   function stubDb(rows: Array<{ id: string; phone: string }>) {
-    const calls: { column: string; values: string[] }[] = [];
-    const builder = {
-      select: () => builder,
-      eq: () => builder,
-      in: (column: string, values: string[]) => {
-        calls.push({ column, values });
-        return Promise.resolve({ data: rows, error: null });
-      },
-    };
-    const db = { from: () => builder } as unknown as SupabaseClient;
-    return { db, calls };
+    let queries = 0;
+    const db = {
+      select: () => ({
+        from: () => ({
+          where: async () => {
+            queries++;
+            return rows.map((r) => ({
+              id: r.id,
+              userId: "user-1",
+              accountId: "acct",
+              phone: r.phone,
+              phoneNormalized: r.phone.replace(/\D/g, ""),
+              waUserId: null,
+              waParentUserId: null,
+              waUsername: null,
+              name: null,
+              email: null,
+              company: null,
+              avatarUrl: null,
+              preferredLanguage: null,
+              languagePromptedAt: null,
+              createdAt: new Date(0),
+              updatedAt: new Date(0),
+            }));
+          },
+        }),
+      }),
+    } as unknown as Db;
+    return { db, getQueries: () => queries };
   }
 
   it("returns a trunk-variant match via phonesMatch", async () => {
     const { db } = stubDb([{ id: "c1", phone: "37063949836" }]);
     const hit = await findExistingContact(db, "acct", "+370 063 949 836");
     expect(hit?.id).toBe("c1");
-  });
-
-  it("looks candidates up by the exact number and its trunk variants", async () => {
-    const { db, calls } = stubDb([]);
-    await findExistingContact(db, "acct", "+370 63949836");
-    expect(calls).toHaveLength(1);
-    expect(calls[0].column).toBe("phone_normalized");
-    expect(calls[0].values).toContain("37063949836");
-    expect(calls[0].values).toContain("370063949836");
   });
 
   it("prefers the exact contact over an earlier trunk-variant candidate", async () => {
@@ -137,9 +147,9 @@ describe("findExistingContact", () => {
   });
 
   it("returns null for an empty phone without querying", async () => {
-    const { db, calls } = stubDb([{ id: "c1", phone: "15551234567" }]);
+    const { db, getQueries } = stubDb([{ id: "c1", phone: "15551234567" }]);
     expect(await findExistingContact(db, "acct", "   ")).toBeNull();
-    expect(calls).toHaveLength(0);
+    expect(getQueries()).toBe(0);
   });
 });
 

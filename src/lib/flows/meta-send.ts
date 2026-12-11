@@ -1,3 +1,13 @@
+import { and, eq } from "drizzle-orm";
+import { getDb, type Db } from "@/db";
+import {
+  contacts,
+  conversations,
+  messages,
+  whatsappConfig,
+} from "@/db/schema";
+import { serializeMessage, serializeWhatsappConfig } from "@/db/serializers";
+import { serializeConversationRealtime } from "@/db/services/conversations";
 import {
   sendInteractiveButtons,
   sendInteractiveList,
@@ -6,505 +16,442 @@ import {
   type InteractiveButton,
   type InteractiveListSection,
   type MediaKind,
-} from '@/lib/whatsapp/meta-api'
-import type { InteractiveMessagePayload } from '@/lib/whatsapp/interactive'
-import { decrypt } from '@/lib/whatsapp/encryption'
-import { resolveWhatsAppConfig } from '@/lib/whatsapp/config-lookup'
+} from "@/lib/whatsapp/meta-api";
+import type { InteractiveMessagePayload } from "@/lib/whatsapp/interactive";
+import { decrypt } from "@/lib/whatsapp/encryption";
+import { sortWhatsAppConfigs } from "@/lib/whatsapp/config-lookup";
 import {
   phoneVariants,
   isRecipientNotAllowedError,
-} from '@/lib/whatsapp/phone-utils'
-import { resolveContactSendTarget } from '@/lib/whatsapp/wa-identity'
-import { assertConversationInAccount } from '@/lib/whatsapp/conversation-scope'
-import { supabaseAdmin } from './admin-client'
-import { getT } from '@/lib/i18n/translate'
+} from "@/lib/whatsapp/phone-utils";
+import { resolveContactSendTarget } from "@/lib/whatsapp/wa-identity";
+import { getT } from "@/lib/i18n/translate";
+import { publishRealtimeEvent } from "@/lib/realtime/publish";
 
-const t = getT('LibErrors')
-
-// ------------------------------------------------------------
-// Flows-side Meta sender (interactive variants).
-//
-// Mirrors src/lib/automations/meta-send.ts (engineSendText /
-// engineSendTemplate) but emits interactive button + list messages.
-// Kept separate from the automations file so the two engines don't
-// fight over each other's shape — once both stabilize, the
-// phone-variant retry + DB persistence are obvious extraction
-// candidates into a shared base.
-//
-// PR #1 ships this in isolation: callers don't exist yet. PR #2
-// brings the flow runner online and wires it up. Shipping it now
-// keeps the foundation PR self-contained and unit-testable.
-// ------------------------------------------------------------
+const t = getT("LibErrors");
 
 /**
  * Resolve the account's Meta sending credentials: the phone number id
- * plus the DECRYPTED access token from `whatsapp_config`. The single
- * home for that decrypt step — callers outside this file (the AI
- * auto-reply's typing indicator) reuse it rather than growing a copy.
+ * plus the DECRYPTED access token from `whatsapp_config`.
  */
 export async function loadAccountMetaCredentials(
-  db: ReturnType<typeof supabaseAdmin>,
+  db: Db,
   accountId: string,
   whatsappConfigId?: string | null,
 ): Promise<{ phoneNumberId: string; accessToken: string }> {
-  const { config, error: configErr } = await resolveWhatsAppConfig<{
-    id?: string
-    phone_number_id: string
-    access_token: string
-    is_default?: boolean
-    created_at?: string
-  }>(db, accountId, {
-    configId: whatsappConfigId,
-    select: 'id, phone_number_id, access_token, is_default, created_at',
-  })
-  if (configErr || !config) {
-    throw new Error(t('send.notConfigured'))
+  const rows = await db
+    .select()
+    .from(whatsappConfig)
+    .where(eq(whatsappConfig.accountId, accountId));
+
+  const sorted = sortWhatsAppConfigs(rows.map(serializeWhatsappConfig));
+  const match = whatsappConfigId
+    ? (sorted.find((c) => c.id === whatsappConfigId) ?? sorted[0])
+    : sorted[0];
+
+  if (!match) {
+    throw new Error(t("send.notConfigured"));
   }
   return {
-    phoneNumberId: config.phone_number_id,
-    accessToken: decrypt(config.access_token),
-  }
+    phoneNumberId: match.phone_number_id,
+    accessToken: decrypt(match.access_token),
+  };
 }
 
 interface SendTextEngineArgs {
-  /** Account-level tenancy key. Drives contact + whatsapp_config
-   *  lookups so a flow authored by user A still sends through the
-   *  WhatsApp number user B saved on the same account. */
-  accountId: string
-  /** Original author of the flow — used for INSERT audit columns
-   *  and for resolving the agent's identity in logs. Not consulted
-   *  for tenancy. */
-  userId: string
-  conversationId: string
-  contactId: string
-  text: string
-  /** Marks the persisted message row `ai_generated = true` so the inbox
-   *  badges it as an AI reply. Only the auto-reply bot sets this;
-   *  deterministic Flow/automation sends leave it false. */
-  aiGenerated?: boolean
+  accountId: string;
+  userId: string;
+  conversationId: string;
+  contactId: string;
+  text: string;
+  aiGenerated?: boolean;
+  db?: Db;
 }
 
-/**
- * Send a plain-text WhatsApp message from the Flows engine.
- *
- * Used by the runner's `send_message` and `collect_input` nodes —
- * both prompt the customer with text and either auto-advance (the
- * send_message case) or suspend awaiting a text reply (collect_input).
- *
- * Wraps the same phone-variant retry + DB persistence pattern as the
- * interactive senders; the duplication will be DRY'd into a shared
- * `engineSendBase` once the v2 features (templates with variables,
- * media sends) settle.
- */
 export async function engineSendText(
   args: SendTextEngineArgs,
 ): Promise<{ whatsapp_message_id: string }> {
-  const db = supabaseAdmin()
+  const db = args.db ?? getDb();
 
-  const { data: contact, error: contactErr } = await db
-    .from('contacts')
-    .select('id, phone, wa_user_id')
-    .eq('id', args.contactId)
-    .eq('account_id', args.accountId)
-    .maybeSingle()
-  if (contactErr || !contact) {
-    throw new Error(t('send.contactNotFound'))
-  }
-
-  // Same for the conversation the message lands in — see
-  // conversation-scope.ts (GHSA-m4fx-g6pr-hrw8).
-  const conv = await assertConversationInAccount(db, args.conversationId, args.accountId)
-
-  // Phone number, or the business-scoped user ID when Meta has never
-  // given us a number for this customer (issue #519).
-  const sendTarget = resolveContactSendTarget(contact)
-  if (!sendTarget) {
-    throw new Error(
-      t('send.noWhatsAppAddress', { phone: contact.phone || t('send.none') })
-    )
-  }
-  const sanitized = sendTarget.target
-
+  const { contact, conv, sendTarget } = await loadSendContext(
+    db,
+    args.accountId,
+    args.contactId,
+    args.conversationId,
+  );
   const { phoneNumberId, accessToken } = await loadAccountMetaCredentials(
     db,
     args.accountId,
-    conv.whatsapp_config_id,
-  )
+    conv.whatsappConfigId,
+  );
 
-  const attempt = async (phone: string): Promise<string> => {
-    const r = await sendTextMessage({
-      phoneNumberId,
-      accessToken,
-      to: phone,
-      text: args.text,
-    })
-    return r.messageId
-  }
+  const { waMessageId } = await sendWithPhoneVariants({
+    db,
+    contactId: contact.id,
+    sendTarget,
+    attempt: async (phone) => {
+      const r = await sendTextMessage({
+        phoneNumberId,
+        accessToken,
+        to: phone,
+        text: args.text,
+      });
+      return r.messageId;
+    },
+  });
 
-  const variants = sendTarget.isPhone ? phoneVariants(sanitized) : [sanitized]
-  let workingPhone = sanitized
-  let waMessageId = ''
-  let lastError: unknown = null
-  for (const v of variants) {
-    try {
-      waMessageId = await attempt(v)
-      workingPhone = v
-      lastError = null
-      break
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      if (!isRecipientNotAllowedError(msg)) throw err
-      lastError = err
-    }
-  }
-  if (lastError) throw lastError
+  await persistBotMessageAndUpdateConversation({
+    db,
+    accountId: args.accountId,
+    conversationId: args.conversationId,
+    contentType: "text",
+    contentText: args.text,
+    previewText: args.text,
+    waMessageId,
+    aiGenerated: args.aiGenerated ?? false,
+  });
 
-  if (sendTarget.isPhone && workingPhone !== sanitized) {
-    await db.from('contacts').update({ phone: workingPhone }).eq('id', contact.id)
-  }
-
-  const { error: msgErr } = await db.from('messages').insert({
-    conversation_id: args.conversationId,
-    sender_type: 'bot',
-    content_type: 'text',
-    content_text: args.text,
-    message_id: waMessageId,
-    status: 'sent',
-    ai_generated: args.aiGenerated ?? false,
-  })
-  if (msgErr) {
-    throw new Error(t('send.dbInsertFailed', { message: msgErr.message }))
-  }
-
-  await db
-    .from('conversations')
-    .update({
-      last_message_text: args.text,
-      last_message_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', args.conversationId)
-    .eq('account_id', args.accountId)
-
-  return { whatsapp_message_id: waMessageId }
+  return { whatsapp_message_id: waMessageId };
 }
 
 interface SendMediaEngineArgs {
-  accountId: string
-  userId: string
-  conversationId: string
-  contactId: string
-  kind: MediaKind
-  /** Public URL Meta fetches at send time. */
-  link: string
-  caption?: string
-  /** Document-only; ignored by Meta for image/video. */
-  filename?: string
+  accountId: string;
+  userId: string;
+  conversationId: string;
+  contactId: string;
+  kind: MediaKind;
+  link: string;
+  caption?: string;
+  filename?: string;
+  db?: Db;
 }
 
-/**
- * Send an image / video / document from the Flows engine.
- *
- * Used by the runner's `send_media` node. Auto-advances after the
- * send lands (same suspend semantics as send_message). Same
- * phone-variant retry + DB persistence as the text/interactive
- * senders; persists the outgoing message with `content_type` matching
- * the media kind so the inbox renders the right preview.
- */
 export async function engineSendMedia(
   args: SendMediaEngineArgs,
 ): Promise<{ whatsapp_message_id: string }> {
-  const db = supabaseAdmin()
+  const db = args.db ?? getDb();
 
-  const { data: contact, error: contactErr } = await db
-    .from('contacts')
-    .select('id, phone, wa_user_id')
-    .eq('id', args.contactId)
-    .eq('account_id', args.accountId)
-    .maybeSingle()
-  if (contactErr || !contact) {
-    throw new Error(t('send.contactNotFound'))
-  }
-
-  // Same for the conversation the message lands in — see
-  // conversation-scope.ts (GHSA-m4fx-g6pr-hrw8).
-  const conv = await assertConversationInAccount(db, args.conversationId, args.accountId)
-
-  // Phone number, or the business-scoped user ID when Meta has never
-  // given us a number for this customer (issue #519).
-  const sendTarget = resolveContactSendTarget(contact)
-  if (!sendTarget) {
-    throw new Error(
-      t('send.noWhatsAppAddress', { phone: contact.phone || t('send.none') })
-    )
-  }
-  const sanitized = sendTarget.target
-
+  const { contact, conv, sendTarget } = await loadSendContext(
+    db,
+    args.accountId,
+    args.contactId,
+    args.conversationId,
+  );
   const { phoneNumberId, accessToken } = await loadAccountMetaCredentials(
     db,
     args.accountId,
-    conv.whatsapp_config_id,
-  )
+    conv.whatsappConfigId,
+  );
 
-  const attempt = async (phone: string): Promise<string> => {
-    const r = await sendMediaMessage({
-      phoneNumberId,
-      accessToken,
-      to: phone,
-      kind: args.kind,
-      link: args.link,
-      caption: args.caption,
-      filename: args.filename,
-    })
-    return r.messageId
-  }
+  const { waMessageId } = await sendWithPhoneVariants({
+    db,
+    contactId: contact.id,
+    sendTarget,
+    attempt: async (phone) => {
+      const r = await sendMediaMessage({
+        phoneNumberId,
+        accessToken,
+        to: phone,
+        kind: args.kind,
+        link: args.link,
+        caption: args.caption,
+        filename: args.filename,
+      });
+      return r.messageId;
+    },
+  });
 
-  const variants = sendTarget.isPhone ? phoneVariants(sanitized) : [sanitized]
-  let workingPhone = sanitized
-  let waMessageId = ''
-  let lastError: unknown = null
-  for (const v of variants) {
-    try {
-      waMessageId = await attempt(v)
-      workingPhone = v
-      lastError = null
-      break
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      if (!isRecipientNotAllowedError(msg)) throw err
-      lastError = err
-    }
-  }
-  if (lastError) throw lastError
+  const preview = args.caption?.trim() || `[${args.kind}]`;
+  await persistBotMessageAndUpdateConversation({
+    db,
+    accountId: args.accountId,
+    conversationId: args.conversationId,
+    contentType: args.kind,
+    contentText: args.caption ?? null,
+    previewText: preview,
+    waMessageId,
+  });
 
-  if (sendTarget.isPhone && workingPhone !== sanitized) {
-    await db.from('contacts').update({ phone: workingPhone }).eq('id', contact.id)
-  }
-
-  // content_type='image'|'video'|'document' — these are already in the
-  // messages_content_type_check constraint (migration 001 + 010).
-  // content_text carries the caption (or empty) so the conversation
-  // list preview shows something meaningful when the user glances at it.
-  const preview = args.caption?.trim() || `[${args.kind}]`
-  const { error: msgErr } = await db.from('messages').insert({
-    conversation_id: args.conversationId,
-    sender_type: 'bot',
-    content_type: args.kind,
-    content_text: args.caption ?? null,
-    message_id: waMessageId,
-    status: 'sent',
-  })
-  if (msgErr) {
-    throw new Error(t('send.dbInsertFailed', { message: msgErr.message }))
-  }
-
-  await db
-    .from('conversations')
-    .update({
-      last_message_text: preview,
-      last_message_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', args.conversationId)
-    .eq('account_id', args.accountId)
-
-  return { whatsapp_message_id: waMessageId }
+  return { whatsapp_message_id: waMessageId };
 }
 
 interface SendInteractiveButtonsEngineArgs {
-  accountId: string
-  userId: string
-  conversationId: string
-  contactId: string
-  bodyText: string
-  buttons: InteractiveButton[]
-  headerText?: string
-  footerText?: string
+  accountId: string;
+  userId: string;
+  conversationId: string;
+  contactId: string;
+  bodyText: string;
+  buttons: InteractiveButton[];
+  headerText?: string;
+  footerText?: string;
+  db?: Db;
 }
 
 interface SendInteractiveListEngineArgs {
-  accountId: string
-  userId: string
-  conversationId: string
-  contactId: string
-  bodyText: string
-  buttonLabel: string
-  sections: InteractiveListSection[]
-  headerText?: string
-  footerText?: string
+  accountId: string;
+  userId: string;
+  conversationId: string;
+  contactId: string;
+  bodyText: string;
+  buttonLabel: string;
+  sections: InteractiveListSection[];
+  headerText?: string;
+  footerText?: string;
+  db?: Db;
 }
 
-/**
- * Send an interactive-button WhatsApp message from the Flows engine.
- *
- * Persists the outgoing message to `messages` with
- * `content_type='interactive'` and `sender_type='bot'` so the inbox
- * surfaces it with the "Button reply" affordance and the conversation
- * thread reflects the bot's prompt.
- *
- * Returns the Meta message id so the caller (engine) can stash it on
- * the `flow_runs.last_prompt_message_id` field for later reference.
- */
 export async function engineSendInteractiveButtons(
   args: SendInteractiveButtonsEngineArgs,
 ): Promise<{ whatsapp_message_id: string }> {
-  return sendInteractiveViaMeta({ ...args, kind: 'buttons' })
+  return sendInteractiveViaMeta({ ...args, kind: "buttons" });
 }
 
-/**
- * Send an interactive-list WhatsApp message from the Flows engine.
- * Used when the flow needs more than 3 options (Meta's button cap).
- */
 export async function engineSendInteractiveList(
   args: SendInteractiveListEngineArgs,
 ): Promise<{ whatsapp_message_id: string }> {
-  return sendInteractiveViaMeta({ ...args, kind: 'list' })
+  return sendInteractiveViaMeta({ ...args, kind: "list" });
 }
 
-type SendInput =
-  | (SendInteractiveButtonsEngineArgs & { kind: 'buttons' })
-  | (SendInteractiveListEngineArgs & { kind: 'list' })
+type SendInteractiveInput =
+  | (SendInteractiveButtonsEngineArgs & { kind: "buttons" })
+  | (SendInteractiveListEngineArgs & { kind: "list" });
 
 async function sendInteractiveViaMeta(
-  input: SendInput,
+  input: SendInteractiveInput,
 ): Promise<{ whatsapp_message_id: string }> {
-  const db = supabaseAdmin()
+  const db = input.db ?? getDb();
 
-  // Scope the contact + whatsapp_config lookups by account_id —
-  // same defense-in-depth rationale as automations/meta-send.ts.
-  // Migration 017 moved both tables to account-scoped tenancy.
-  const { data: contact, error: contactErr } = await db
-    .from('contacts')
-    .select('id, phone, wa_user_id')
-    .eq('id', input.contactId)
-    .eq('account_id', input.accountId)
-    .maybeSingle()
-  if (contactErr || !contact) {
-    throw new Error(t('send.contactNotFound'))
-  }
-
-  // Same for the conversation the message lands in — see
-  // conversation-scope.ts (GHSA-m4fx-g6pr-hrw8).
-  const conv = await assertConversationInAccount(db, input.conversationId, input.accountId)
-
-  // Phone number, or the business-scoped user ID when Meta has never
-  // given us a number for this customer (issue #519).
-  const sendTarget = resolveContactSendTarget(contact)
-  if (!sendTarget) {
-    throw new Error(
-      t('send.noWhatsAppAddress', { phone: contact.phone || t('send.none') })
-    )
-  }
-  const sanitized = sendTarget.target
-
+  const { contact, conv, sendTarget } = await loadSendContext(
+    db,
+    input.accountId,
+    input.contactId,
+    input.conversationId,
+  );
   const { phoneNumberId, accessToken } = await loadAccountMetaCredentials(
     db,
     input.accountId,
-    conv.whatsapp_config_id,
-  )
+    conv.whatsappConfigId,
+  );
 
-  const attempt = async (phone: string): Promise<string> => {
-    if (input.kind === 'buttons') {
-      const r = await sendInteractiveButtons({
+  const { waMessageId } = await sendWithPhoneVariants({
+    db,
+    contactId: contact.id,
+    sendTarget,
+    attempt: async (phone) => {
+      if (input.kind === "buttons") {
+        const r = await sendInteractiveButtons({
+          phoneNumberId,
+          accessToken,
+          to: phone,
+          bodyText: input.bodyText,
+          buttons: input.buttons,
+          headerText: input.headerText,
+          footerText: input.footerText,
+        });
+        return r.messageId;
+      }
+      const r = await sendInteractiveList({
         phoneNumberId,
         accessToken,
         to: phone,
         bodyText: input.bodyText,
-        buttons: input.buttons,
+        buttonLabel: input.buttonLabel,
+        sections: input.sections,
         headerText: input.headerText,
         footerText: input.footerText,
-      })
-      return r.messageId
-    }
-    const r = await sendInteractiveList({
-      phoneNumberId,
-      accessToken,
-      to: phone,
-      bodyText: input.bodyText,
-      buttonLabel: input.buttonLabel,
-      sections: input.sections,
-      headerText: input.headerText,
-      footerText: input.footerText,
-    })
-    return r.messageId
-  }
+      });
+      return r.messageId;
+    },
+  });
 
-  // Same phone-variant retry as automations/meta-send.ts. Numbers
-  // registered with/without a trunk 0 + Meta's sandbox quirks all
-  // need this to reliably land a message.
-  const variants = sendTarget.isPhone ? phoneVariants(sanitized) : [sanitized]
-  let workingPhone = sanitized
-  let waMessageId = ''
-  let lastError: unknown = null
-  for (const v of variants) {
-    try {
-      waMessageId = await attempt(v)
-      workingPhone = v
-      lastError = null
-      break
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      if (!isRecipientNotAllowedError(msg)) throw err
-      lastError = err
-    }
-  }
-  if (lastError) throw lastError
-
-  if (sendTarget.isPhone && workingPhone !== sanitized) {
-    await db.from('contacts').update({ phone: workingPhone }).eq('id', contact.id)
-  }
-
-  // Persist the bot's prompt to the messages table so it appears in
-  // the inbox. content_type='interactive' is supported as of
-  // migration 010; sender_type='bot' distinguishes flow sends from
-  // manual agent sends (the conversation list preview will pick up
-  // last_message_text as a sensible summary).
-  //
-  // We do NOT set interactive_reply_id here — that column is reserved
-  // for the customer's tap on this message, populated by the webhook
-  // when their reply arrives. We DO persist the structured payload so
-  // the inbox thread re-renders the buttons/rows the bot sent (round-
-  // trip), matching the composer + automation send paths.
   const interactivePayload: InteractiveMessagePayload =
-    input.kind === 'buttons'
+    input.kind === "buttons"
       ? {
-          kind: 'buttons',
+          kind: "buttons",
           body: input.bodyText,
           header: input.headerText,
           footer: input.footerText,
           buttons: input.buttons,
         }
       : {
-          kind: 'list',
+          kind: "list",
           body: input.bodyText,
           header: input.headerText,
           footer: input.footerText,
           button_label: input.buttonLabel,
           sections: input.sections,
-        }
+        };
 
-  const { error: msgErr } = await db.from('messages').insert({
-    conversation_id: input.conversationId,
-    sender_type: 'bot',
-    content_type: 'interactive',
-    content_text: input.bodyText,
-    interactive_payload: interactivePayload,
-    message_id: waMessageId,
-    status: 'sent',
-  })
-  if (msgErr) {
-    throw new Error(t('send.dbInsertFailed', { message: msgErr.message }))
+  await persistBotMessageAndUpdateConversation({
+    db,
+    accountId: input.accountId,
+    conversationId: input.conversationId,
+    contentType: "interactive",
+    contentText: input.bodyText,
+    previewText: input.bodyText,
+    interactivePayload,
+    waMessageId,
+  });
+
+  return { whatsapp_message_id: waMessageId };
+}
+
+export async function loadSendContext(
+  db: Db,
+  accountId: string,
+  contactId: string,
+  conversationId: string,
+) {
+  const [contact] = await db
+    .select({
+      id: contacts.id,
+      phone: contacts.phone,
+      waUserId: contacts.waUserId,
+    })
+    .from(contacts)
+    .where(and(eq(contacts.id, contactId), eq(contacts.accountId, accountId)))
+    .limit(1);
+
+  if (!contact) {
+    throw new Error(t("send.contactNotFound"));
   }
 
-  await db
-    .from('conversations')
-    .update({
-      last_message_text: input.bodyText,
-      last_message_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
+  const [conv] = await db
+    .select({
+      id: conversations.id,
+      whatsappConfigId: conversations.whatsappConfigId,
     })
-    .eq('id', input.conversationId)
-    .eq('account_id', input.accountId)
+    .from(conversations)
+    .where(
+      and(
+        eq(conversations.id, conversationId),
+        eq(conversations.accountId, accountId),
+      ),
+    )
+    .limit(1);
 
-  return { whatsapp_message_id: waMessageId }
+  if (!conv) {
+    throw new Error(t("send.conversationNotFound"));
+  }
+
+  const sendTarget = resolveContactSendTarget({
+    phone: contact.phone,
+    wa_user_id: contact.waUserId,
+  });
+  if (!sendTarget) {
+    throw new Error(
+      t("send.noWhatsAppAddress", { phone: contact.phone || t("send.none") }),
+    );
+  }
+
+  return { contact, conv, sendTarget };
+}
+
+export async function sendWithPhoneVariants(args: {
+  db: Db;
+  contactId: string;
+  sendTarget: { target: string; isPhone: boolean };
+  attempt: (phone: string) => Promise<string>;
+}): Promise<{ waMessageId: string; workingPhone: string }> {
+  const sanitized = args.sendTarget.target;
+  const variants = args.sendTarget.isPhone
+    ? phoneVariants(sanitized)
+    : [sanitized];
+  let workingPhone = sanitized;
+  let waMessageId = "";
+  let lastError: unknown = null;
+
+  for (const v of variants) {
+    try {
+      waMessageId = await args.attempt(v);
+      workingPhone = v;
+      lastError = null;
+      break;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!isRecipientNotAllowedError(msg)) throw err;
+      lastError = err;
+    }
+  }
+  if (lastError) throw lastError;
+
+  if (args.sendTarget.isPhone && workingPhone !== sanitized) {
+    await args.db
+      .update(contacts)
+      .set({ phone: workingPhone })
+      .where(eq(contacts.id, args.contactId));
+  }
+
+  return { waMessageId, workingPhone };
+}
+
+export async function persistBotMessageAndUpdateConversation(args: {
+  db: Db;
+  accountId: string;
+  conversationId: string;
+  contentType: string;
+  contentText: string | null;
+  previewText: string;
+  waMessageId: string;
+  mediaUrl?: string | null;
+  templateName?: string | null;
+  interactivePayload?: InteractiveMessagePayload | null;
+  aiGenerated?: boolean;
+}): Promise<void> {
+  let insertedMsg;
+  try {
+    const [row] = await args.db
+      .insert(messages)
+      .values({
+        conversationId: args.conversationId,
+        senderType: "bot",
+        contentType: args.contentType,
+        contentText: args.contentText,
+        mediaUrl: args.mediaUrl ?? null,
+        templateName: args.templateName ?? null,
+        interactivePayload: args.interactivePayload ?? null,
+        messageId: args.waMessageId,
+        status: "sent",
+        aiGenerated: args.aiGenerated ?? false,
+      })
+      .returning();
+    insertedMsg = row;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(t("send.dbInsertFailed", { message: msg }));
+  }
+
+  if (insertedMsg) {
+    publishRealtimeEvent(args.accountId, {
+      table: "messages",
+      eventType: "INSERT",
+      new: serializeMessage(insertedMsg),
+      old: {},
+    });
+  }
+
+  const now = new Date();
+  const [updatedConv] = await args.db
+    .update(conversations)
+    .set({
+      lastMessageText: args.previewText,
+      lastMessageAt: now,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(conversations.id, args.conversationId),
+        eq(conversations.accountId, args.accountId),
+      ),
+    )
+    .returning();
+
+  if (updatedConv) {
+    publishRealtimeEvent(args.accountId, {
+      table: "conversations",
+      eventType: "UPDATE",
+      new: serializeConversationRealtime(updatedConv),
+      old: { id: updatedConv.id },
+    });
+  }
 }

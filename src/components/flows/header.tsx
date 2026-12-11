@@ -22,8 +22,8 @@
  * /flows/[id]/runs) — those don't belong in the hook.
  */
 
-import { useRouter } from "next/navigation";
-import { useTranslations } from "next-intl";
+import { useNavigate } from "@tanstack/react-router";
+import { useTranslations } from "use-intl";
 import {
   ArrowLeft,
   CircleDot,
@@ -44,7 +44,7 @@ import {
 } from "./flow-editor-state";
 
 export function EditorHeader() {
-  const router = useRouter();
+  const navigate = useNavigate();
   const t = useTranslations("Flows.header");
   const {
     flow,
@@ -65,7 +65,7 @@ export function EditorHeader() {
         {/* ---- left: back · icon · name · status · edited ---- */}
         <button
           type="button"
-          onClick={() => router.push("/flows")}
+          onClick={() => void navigate({ to: "/flows" })}
           title={t("backToFlows")}
           aria-label={t("backToFlows")}
           className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
@@ -100,7 +100,9 @@ export function EditorHeader() {
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => router.push(`/flows/${flow.id}/runs`)}
+            onClick={() =>
+              void navigate({ to: "/flows/$id/runs", params: { id: flow.id } })
+            }
           >
             <History className="h-3.5 w-3.5" />
             {t("runs")}

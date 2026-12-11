@@ -1,22 +1,24 @@
-// ============================================================
-// Shared contact logic for the public API (v1) contact endpoints.
-//
-// Kept out of the route files so `GET/POST /api/v1/contacts` and
-// `GET/PATCH /api/v1/contacts/{id}` share one serializer, one
-// find-or-create (built on the same `findExistingContact` dedupe the
-// webhook and send path use), and one tag-sync routine.
-// ============================================================
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import type { Db } from "@/db";
+import {
+  accounts,
+  contacts,
+  contactTags,
+  tags,
+  whatsappConfig,
+} from "@/db/schema";
+import { serializeWhatsappConfig } from "@/db/serializers";
+import { isUuid } from "@/lib/api/v1/pagination";
+import { runAutomationsForTrigger } from "@/lib/automations/engine";
+import { isUniqueViolation, pickBestPhoneMatch } from "@/lib/contacts/dedupe";
+import { sortWhatsAppConfigs } from "@/lib/whatsapp/config-lookup";
+import {
+  normalizePhone,
+  parseInternationalPhone,
+  phoneVariants,
+} from "@/lib/whatsapp/phone-utils";
 
-import type { SupabaseClient } from '@supabase/supabase-js';
-
-import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe';
-import { resolveImportTagIds } from '@/lib/contacts/resolve-import-tags';
-import { addContactTagAndDispatch } from '@/lib/contacts/tag-events';
-import { parseInternationalPhone } from '@/lib/whatsapp/phone-utils';
-import { resolveWhatsAppConfig } from '@/lib/whatsapp/config-lookup';
-
-/** Row select that embeds the contact's tags for serialization. */
-export const CONTACT_SELECT = '*, contact_tags(tags(*))';
+export const CONTACT_SELECT = "*, contact_tags(tags(*))";
 
 export interface ApiContact {
   id: string;
@@ -30,19 +32,20 @@ export interface ApiContact {
   updated_at: string;
 }
 
-/** Thrown by the helpers below; routes map `.status`/`.message`. */
 export class ContactError extends Error {
   readonly status: number;
   constructor(message: string, status: number) {
     super(message);
-    this.name = 'ContactError';
+    this.name = "ContactError";
     this.status = status;
   }
 }
 
-type RawTagJoin = { tags: { id: string; name: string; color: string } | null };
+type RawTagJoin = {
+  tags: { id: string; name: string; color: string } | null;
+};
 
-/** Flatten a `CONTACT_SELECT` row into the public contact shape. */
+/** Flatten a row (with optional `contact_tags`) into the public contact shape. */
 export function serializeContact(row: Record<string, unknown>): ApiContact {
   const joins = (row.contact_tags as RawTagJoin[] | undefined) ?? [];
   return {
@@ -54,7 +57,7 @@ export function serializeContact(row: Record<string, unknown>): ApiContact {
     avatar_url: (row.avatar_url as string | null) ?? null,
     tags: joins
       .map((j) => j.tags)
-      .filter((t): t is NonNullable<RawTagJoin['tags']> => t != null)
+      .filter((t): t is NonNullable<RawTagJoin["tags"]> => t != null)
       .map((t) => ({ id: t.id, name: t.name, color: t.color })),
     created_at: row.created_at as string,
     updated_at: row.updated_at as string,
@@ -62,38 +65,75 @@ export function serializeContact(row: Record<string, unknown>): ApiContact {
 }
 
 /**
- * Resolve the audit `user_id` for API-created rows — the SINGLE source
- * of truth used by every public-API write (contacts, messages,
- * broadcasts, resolve-conversation), so the same key's writes are
- * always attributed to the same human. API callers have no logged-in
- * user, so — like the inbound webhook — we attribute writes to the
- * **WhatsApp config owner** (the webhook's own convention). Contacts
- * can be created before WhatsApp is connected, so we fall back to the
- * account owner when there's no config yet.
+ * Batch-load tags for a list of Drizzle `contacts` rows and return `ApiContact[]`.
+ */
+export async function hydrateApiContacts(
+  db: Db,
+  rows: Array<typeof contacts.$inferSelect>,
+): Promise<ApiContact[]> {
+  if (rows.length === 0) return [];
+  const ids = rows.map((r) => r.id);
+
+  const joinRows = await db
+    .select({
+      contactId: contactTags.contactId,
+      tagId: tags.id,
+      tagName: tags.name,
+      tagColor: tags.color,
+    })
+    .from(contactTags)
+    .innerJoin(tags, eq(tags.id, contactTags.tagId))
+    .where(inArray(contactTags.contactId, ids));
+
+  const tagsByContact = new Map<
+    string,
+    { id: string; name: string; color: string }[]
+  >();
+  for (const j of joinRows) {
+    const list = tagsByContact.get(j.contactId) ?? [];
+    list.push({ id: j.tagId, name: j.tagName, color: j.tagColor });
+    tagsByContact.set(j.contactId, list);
+  }
+
+  return rows.map((r) => ({
+    id: r.id,
+    phone: r.phone,
+    name: r.name ?? null,
+    email: r.email ?? null,
+    company: r.company ?? null,
+    avatar_url: r.avatarUrl ?? null,
+    tags: tagsByContact.get(r.id) ?? [],
+    created_at: r.createdAt?.toISOString() ?? new Date(0).toISOString(),
+    updated_at: r.updatedAt?.toISOString() ?? new Date(0).toISOString(),
+  }));
+}
+
+/**
+ * Resolve the audit `user_id` for API-created rows: WhatsApp config owner,
+ * falling back to the account owner when there's no config yet.
  */
 export async function resolveAuditUserId(
-  db: SupabaseClient,
-  accountId: string
+  db: Db,
+  accountId: string,
 ): Promise<string> {
-  const { config } = await resolveWhatsAppConfig<{
-    user_id?: string;
-    phone_number_id: string;
-  }>(db, accountId, {
-    select: 'id, user_id, phone_number_id, is_default, created_at',
-  });
-  const configOwner = config?.user_id;
+  const configRows = await db
+    .select()
+    .from(whatsappConfig)
+    .where(eq(whatsappConfig.accountId, accountId));
+  const sorted = sortWhatsAppConfigs(configRows.map(serializeWhatsappConfig));
+  const configOwner = sorted[0]?.user_id;
   if (configOwner) return configOwner;
 
-  const { data: account } = await db
-    .from('accounts')
-    .select('owner_user_id')
-    .eq('id', accountId)
-    .maybeSingle();
-  const owner = account?.owner_user_id as string | undefined;
-  if (!owner) {
-    throw new ContactError('Account owner could not be resolved', 500);
+  const [account] = await db
+    .select({ ownerUserId: accounts.ownerUserId })
+    .from(accounts)
+    .where(eq(accounts.id, accountId))
+    .limit(1);
+
+  if (!account?.ownerUserId) {
+    throw new ContactError("Account owner could not be resolved", 500);
   }
-  return owner;
+  return account.ownerUserId;
 }
 
 export interface ContactInput {
@@ -103,102 +143,181 @@ export interface ContactInput {
   company?: string | null;
 }
 
+async function findExistingContactDb(
+  db: Db,
+  accountId: string,
+  phone: string,
+): Promise<typeof contacts.$inferSelect | null> {
+  const normalized = normalizePhone(phone);
+  if (!normalized) return null;
+
+  const candidates = await db
+    .select()
+    .from(contacts)
+    .where(
+      and(
+        eq(contacts.accountId, accountId),
+        inArray(contacts.phoneNormalized, phoneVariants(normalized)),
+      ),
+    );
+
+  return pickBestPhoneMatch(candidates, phone);
+}
+
 /**
  * Find (by fuzzy phone match) or create a contact in `accountId`.
- * Returns the contact id and whether it was created. Reuses the shared
- * `findExistingContact` dedupe + unique-violation race backstop so an
- * API-created contact is indistinguishable from a webhook-created one.
  */
 export async function findOrCreateContact(
-  db: SupabaseClient,
+  db: Db,
   accountId: string,
   auditUserId: string,
-  input: ContactInput
+  input: ContactInput,
 ): Promise<{ id: string; created: boolean }> {
-  // Raw integrator input: the leading `+` is required so the country
-  // code is explicit. A national-format number ("4155551212") would
-  // otherwise be persisted and then misdelivered on every later send
-  // (issue #586).
   const sanitized = parseInternationalPhone(input.phone);
   if (!sanitized) {
     throw new ContactError(
       "'phone' must be an international phone number with a leading + and country code (e.g. +14155550123)",
-      400
+      400,
     );
   }
 
-  const existing = await findExistingContact(db, accountId, sanitized);
+  const existing = await findExistingContactDb(db, accountId, sanitized);
   if (existing) return { id: existing.id, created: false };
 
-  const { data: created, error } = await db
-    .from('contacts')
-    .insert({
-      account_id: accountId,
-      user_id: auditUserId,
-      phone: sanitized,
-      name: input.name ?? sanitized,
-      email: input.email ?? null,
-      company: input.company ?? null,
-    })
-    .select('id')
-    .single();
+  try {
+    const [created] = await db
+      .insert(contacts)
+      .values({
+        accountId,
+        userId: auditUserId,
+        phone: sanitized,
+        name: input.name ?? sanitized,
+        email: input.email ?? null,
+        company: input.company ?? null,
+      })
+      .returning({ id: contacts.id });
 
-  if (error || !created) {
-    // Lost a race against a concurrent create — the unique index
-    // rejected the duplicate. Re-resolve to the winner.
-    if (isUniqueViolation(error)) {
-      const raced = await findExistingContact(db, accountId, sanitized);
+    if (!created) {
+      throw new ContactError("Failed to create contact", 500);
+    }
+    return { id: created.id, created: true };
+  } catch (err) {
+    if (
+      isUniqueViolation(err) ||
+      isUniqueViolation((err as { cause?: unknown })?.cause)
+    ) {
+      const raced = await findExistingContactDb(db, accountId, sanitized);
       if (raced) return { id: raced.id, created: false };
     }
-    console.error('[api/v1/contacts] create error:', error);
-    throw new ContactError('Failed to create contact', 500);
+    if (err instanceof ContactError) throw err;
+    console.error("[api/v1/contacts] create error:", err);
+    throw new ContactError("Failed to create contact", 500);
   }
-
-  return { id: created.id, created: true };
 }
 
-/**
- * Replace a contact's tags to exactly match `tagNames` (case-
- * insensitive; missing tags are created). Pass `[]` to clear all tags.
- * Reuses `resolveImportTagIds` so API and CSV-import tag handling stay
- * consistent.
- */
 export async function setContactTags(
-  db: SupabaseClient,
+  db: Db,
   accountId: string,
   auditUserId: string,
   contactId: string,
-  tagNames: string[]
+  tagNames: string[],
 ): Promise<void> {
   await syncContactTags(db, accountId, auditUserId, contactId, tagNames, true);
 }
 
 export async function addContactTags(
-  db: SupabaseClient,
-  accountId: string,
-  auditUserId: string,
-  contactId: string,
-  tagNames: string[]
-): Promise<void> {
-  await syncContactTags(db, accountId, auditUserId, contactId, tagNames, false);
-}
-
-async function syncContactTags(
-  db: SupabaseClient,
+  db: Db,
   accountId: string,
   auditUserId: string,
   contactId: string,
   tagNames: string[],
-  removeUnrequested: boolean
 ): Promise<void> {
-  const { tagIdByKey } = await resolveImportTagIds(db, {
+  await syncContactTags(db, accountId, auditUserId, contactId, tagNames, false);
+}
+
+const DEFAULT_TAG_COLOR = "#3b82f6";
+
+async function resolveOrCreateTagIds(
+  db: Db,
+  accountId: string,
+  userId: string,
+  tagNames: string[],
+): Promise<Map<string, string>> {
+  const uniqueNames: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of tagNames) {
+    const name = raw.trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    uniqueNames.push(name);
+  }
+
+  const tagIdByKey = new Map<string, string>();
+  if (uniqueNames.length === 0) return tagIdByKey;
+
+  const lowerWanted = [...seen];
+  const existing = await db
+    .select({ id: tags.id, name: tags.name })
+    .from(tags)
+    .where(
+      and(
+        eq(tags.accountId, accountId),
+        inArray(sql`lower(${tags.name})`, lowerWanted),
+      ),
+    )
+    .orderBy(asc(tags.createdAt), asc(tags.id));
+
+  for (const row of existing) {
+    const key = row.name.trim().toLowerCase();
+    if (!tagIdByKey.has(key)) {
+      tagIdByKey.set(key, row.id);
+    }
+  }
+
+  const toCreate = uniqueNames.filter(
+    (name) => !tagIdByKey.has(name.toLowerCase()),
+  );
+  if (toCreate.length > 0) {
+    const inserted = await db
+      .insert(tags)
+      .values(
+        toCreate.map((name) => ({
+          userId,
+          accountId,
+          name,
+          color: DEFAULT_TAG_COLOR,
+        })),
+      )
+      .returning({ id: tags.id, name: tags.name });
+
+    for (const row of inserted) {
+      const key = row.name.trim().toLowerCase();
+      if (!tagIdByKey.has(key)) {
+        tagIdByKey.set(key, row.id);
+      }
+    }
+  }
+
+  return tagIdByKey;
+}
+
+async function syncContactTags(
+  db: Db,
+  accountId: string,
+  auditUserId: string,
+  contactId: string,
+  tagNames: string[],
+  removeUnrequested: boolean,
+): Promise<void> {
+  const tagIdByKey = await resolveOrCreateTagIds(
+    db,
     accountId,
-    userId: auditUserId,
+    auditUserId,
     tagNames,
-    canCreateTags: true,
-  });
-  // Same normalization `resolveImportTagIds` applies to `tagNames`
-  // (trim, lowercase, skip empty) so every requested name resolves.
+  );
+
   const desired = new Set<string>();
   for (const raw of tagNames) {
     const key = raw.trim().toLowerCase();
@@ -207,66 +326,66 @@ async function syncContactTags(
     if (tagId) desired.add(tagId);
   }
 
-  // Diff against the current joins rather than delete-all-then-insert:
-  // a diff only touches tags that actually change, so a mid-operation
-  // failure can never wipe tags that were meant to stay. Every write
-  // is error-checked and surfaced as a ContactError (→ 500) instead of
-  // being swallowed behind a misleading 200.
-  const { data: current, error: readErr } = await db
-    .from('contact_tags')
-    .select('tag_id')
-    .eq('contact_id', contactId);
-  if (readErr) {
-    throw new ContactError('Failed to read contact tags', 500);
-  }
-  const existing = new Set(
-    (current ?? []).map((r) => r.tag_id as string)
-  );
+  const current = await db
+    .select({ tagId: contactTags.tagId })
+    .from(contactTags)
+    .where(eq(contactTags.contactId, contactId));
 
+  const existing = new Set(current.map((r) => r.tagId));
   const toAdd = [...desired].filter((id) => !existing.has(id));
   const toRemove = removeUnrequested
     ? [...existing].filter((id) => !desired.has(id))
     : [];
 
   if (toRemove.length > 0) {
-    const { error } = await db
-      .from('contact_tags')
-      .delete()
-      .eq('contact_id', contactId)
-      .in('tag_id', toRemove);
-    if (error) throw new ContactError('Failed to update contact tags', 500);
+    await db
+      .delete(contactTags)
+      .where(
+        and(
+          eq(contactTags.contactId, contactId),
+          inArray(contactTags.tagId, toRemove),
+        ),
+      );
   }
-  if (toAdd.length > 0) {
-    for (const tagId of toAdd) {
-      try {
-        await addContactTagAndDispatch({
-          db,
+
+  for (const tagId of toAdd) {
+    const inserted = await db
+      .insert(contactTags)
+      .values({ contactId, tagId })
+      .onConflictDoNothing()
+      .returning({ id: contactTags.id });
+
+    if (inserted.length > 0) {
+      await runAutomationsForTrigger(
+        {
           accountId,
+          triggerType: "tag_added",
           contactId,
-          tagId,
-        });
-      } catch (error) {
-        console.error('[api/v1/contacts] tag add failed:', error);
-        throw new ContactError('Failed to update contact tags', 500);
-      }
+          context: { tag_id: tagId, vars: { _tag_chain_depth: 1 } },
+        },
+        db,
+      );
     }
   }
 }
 
 /** Fetch + serialize a single contact scoped to the account, or null. */
 export async function getContactById(
-  db: SupabaseClient,
+  db: Db,
   accountId: string,
-  contactId: string
+  contactId: string,
 ): Promise<ApiContact | null> {
-  const { data, error } = await db
-    .from('contacts')
-    .select(CONTACT_SELECT)
-    .eq('id', contactId)
-    .eq('account_id', accountId)
-    .maybeSingle();
-  if (error || !data) return null;
-  return serializeContact(data as Record<string, unknown>);
+  if (!isUuid(contactId)) return null;
+
+  const [row] = await db
+    .select()
+    .from(contacts)
+    .where(and(eq(contacts.id, contactId), eq(contacts.accountId, accountId)))
+    .limit(1);
+
+  if (!row) return null;
+  const [hydrated] = await hydrateApiContacts(db, [row]);
+  return hydrated ?? null;
 }
 
-export { contactSearchFilter } from '@/lib/contacts/search-filter';
+export { contactSearchFilter } from "@/lib/contacts/search-filter";

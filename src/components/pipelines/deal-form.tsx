@@ -1,22 +1,21 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import Link from "next/link";
-import { createClient } from "@/lib/supabase/client";
+import { Link } from "@tanstack/react-router";
+import { apiFetch, ApiClientError } from "@/lib/api-client";
 import { useAuth } from "@/hooks/use-auth";
 import { CURRENCIES } from "@/lib/currency";
-import { contactSearchFilter } from "@/lib/contacts/search-filter";
 import {
   CONTACT_PICKER_LIMIT,
   withSelectedContact,
 } from "@/lib/contacts/contact-picker";
 import type {
+  AccountMember,
   Contact,
   Conversation,
   Deal,
   DealStatus,
   PipelineStage,
-  Profile,
 } from "@/types";
 import {
   Sheet,
@@ -37,7 +36,12 @@ import {
   Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
+
+type AssigneeOption = AccountMember & {
+  id?: string;
+  profile_id?: string;
+};
 
 interface DealFormProps {
   open: boolean;
@@ -59,7 +63,6 @@ export function DealForm({
   onSaved,
 }: DealFormProps) {
   const t = useTranslations("Pipelines.form");
-  const supabase = createClient();
   const { accountId, defaultCurrency } = useAuth();
 
   const [title, setTitle] = useState("");
@@ -75,7 +78,7 @@ export function DealForm({
   const [contactSearch, setContactSearch] = useState("");
   const [pickedContact, setPickedContact] = useState<Contact | null>(null);
   const contactSearchSeq = useRef(0);
-  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [members, setMembers] = useState<AssigneeOption[]>([]);
   const [linkedConversation, setLinkedConversation] =
     useState<Conversation | null>(null);
 
@@ -122,33 +125,48 @@ export function DealForm({
     if (!open) return;
     let cancelled = false;
     (async () => {
-      const p = await supabase.from("profiles").select("*").order("full_name");
-      if (cancelled) return;
-      setProfiles((p.data ?? []) as Profile[]);
+      try {
+        const res = await apiFetch<{ members: AssigneeOption[] }>(
+          "/api/account/members",
+        );
+        if (cancelled) return;
+        const sorted = (res.members ?? []).slice().sort((a, b) =>
+          (a.full_name || a.email || "").localeCompare(
+            b.full_name || b.email || "",
+          ),
+        );
+        setMembers(sorted);
+      } catch {
+        if (!cancelled) setMembers([]);
+      }
     })();
     return () => {
       cancelled = true;
     };
-  }, [open, supabase]);
+  }, [open]);
 
   useEffect(() => {
     if (!open || !accountId) return;
     const seq = ++contactSearchSeq.current;
     const timer = setTimeout(async () => {
-      let query = supabase
-        .from("contacts")
-        .select("*")
-        .eq("account_id", accountId)
-        .order("name")
-        .limit(CONTACT_PICKER_LIMIT);
-      const filter = contactSearchFilter(contactSearch);
-      if (filter) query = query.or(filter);
-      const { data, error } = await query;
-      if (seq !== contactSearchSeq.current || error) return;
-      setContacts((data ?? []) as Contact[]);
+      try {
+        const params = new URLSearchParams({
+          page: "0",
+          pageSize: String(CONTACT_PICKER_LIMIT),
+        });
+        const term = contactSearch.trim();
+        if (term) params.set("search", term);
+        const res = await apiFetch<{ contacts: Contact[] }>(
+          `/api/contacts?${params.toString()}`,
+        );
+        if (seq !== contactSearchSeq.current) return;
+        setContacts(res.contacts ?? []);
+      } catch {
+        // Non-fatal; keep existing contact options.
+      }
     }, contactSearch ? 250 : 0);
     return () => clearTimeout(timer);
-  }, [open, accountId, contactSearch, supabase]);
+  }, [open, accountId, contactSearch]);
 
   const contactOptions = withSelectedContact(
     contacts,
@@ -156,9 +174,7 @@ export function DealForm({
       (pickedContact?.id === contactId ? pickedContact : null),
   );
 
-  // Fetch linked conversation for the selected contact (newest open one).
-  // Clearing on no-selection is sync with prop state; the populated
-  // case runs setLinkedConversation inside the async fetch callback.
+  // Fetch linked conversation for the selected contact (newest one).
   useEffect(() => {
     if (!open || !contactId) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -167,24 +183,54 @@ export function DealForm({
     }
     let cancelled = false;
     (async () => {
-      const { data } = await supabase
-        .from("conversations")
-        .select("*")
-        .eq("contact_id", contactId)
-        .order("last_message_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      if (cancelled) return;
-      setLinkedConversation((data as Conversation | null) ?? null);
+      try {
+        const res = await apiFetch<{ conversations?: Conversation[] }>(
+          `/api/contacts/${contactId}`,
+        );
+        if (cancelled) return;
+        setLinkedConversation(res.conversations?.[0] ?? null);
+      } catch {
+        if (!cancelled) setLinkedConversation(null);
+      }
     })();
     return () => {
       cancelled = true;
     };
-  }, [open, contactId, supabase]);
+  }, [open, contactId]);
+
+  const assigneeOptions = members.map((m) => {
+    const resolvedId =
+      m.id ??
+      m.profile_id ??
+      (deal?.assignee && deal.assignee.user_id === m.user_id
+        ? deal.assignee.id
+        : m.user_id);
+    return {
+      value: resolvedId,
+      label: m.full_name || m.email || m.user_id,
+    };
+  });
+
+  if (
+    deal?.assigned_to &&
+    !assigneeOptions.some((opt) => opt.value === deal.assigned_to)
+  ) {
+    assigneeOptions.unshift({
+      value: deal.assigned_to,
+      label:
+        deal.assignee?.full_name ||
+        deal.assignee?.email ||
+        deal.assigned_to,
+    });
+  }
 
   async function handleSave() {
     if (!title.trim() || !contactId || !stageId) {
       toast.error(t("toastRequired"));
+      return;
+    }
+    if (!deal && !accountId) {
+      toast.error(t("toastNotLinked"));
       return;
     }
     setSaving(true);
@@ -201,79 +247,74 @@ export function DealForm({
       expected_close_date: expectedCloseDate || null,
     };
 
-    if (deal) {
-      const { error } = await supabase
-        .from("deals")
-        .update(payload)
-        .eq("id", deal.id);
-      if (error) {
-        toast.error(t("toastFailedSave"));
-        setSaving(false);
-        return;
+    try {
+      if (deal) {
+        await apiFetch(`/api/deals/${deal.id}`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+      } else {
+        await apiFetch("/api/deals", {
+          method: "POST",
+          body: JSON.stringify({ ...payload, status: "open" }),
+        });
       }
-    } else {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      const user = session?.user;
-      if (!user) {
-        toast.error(t("toastNotSignedIn"));
-        setSaving(false);
-        return;
-      }
-      if (!accountId) {
-        toast.error(t("toastNotLinked"));
-        setSaving(false);
-        return;
-      }
-      const { error } = await supabase
-        .from("deals")
-        .insert({ ...payload, user_id: user.id, account_id: accountId, status: "open" });
-      if (error) {
-        toast.error(t("toastFailedCreate"));
-        setSaving(false);
-        return;
-      }
+      toast.success(deal ? t("toastUpdated") : t("toastCreated"));
+      onOpenChange(false);
+      onSaved();
+    } catch (err) {
+      toast.error(
+        err instanceof ApiClientError
+          ? err.message
+          : deal
+            ? t("toastFailedSave")
+            : t("toastFailedCreate"),
+      );
+    } finally {
+      setSaving(false);
     }
-
-    setSaving(false);
-    toast.success(deal ? t("toastUpdated") : t("toastCreated"));
-    onOpenChange(false);
-    onSaved();
   }
 
   async function handleStatusChange(status: DealStatus) {
     if (!deal) return;
     setStatusAction(status);
-    const { error } = await supabase
-      .from("deals")
-      .update({ status })
-      .eq("id", deal.id);
-    setStatusAction(null);
-    if (error) {
+    try {
+      await apiFetch(`/api/deals/${deal.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      });
+      toast.success(
+        status === "won"
+          ? t("toastMarkedWon")
+          : status === "lost"
+            ? t("toastMarkedLost")
+            : t("toastReopened"),
+      );
+      onOpenChange(false);
+      onSaved();
+    } catch {
       toast.error(t("toastFailedStatus"));
-      return;
+    } finally {
+      setStatusAction(null);
     }
-    toast.success(
-      status === "won" ? t("toastMarkedWon") : status === "lost" ? t("toastMarkedLost") : t("toastReopened"),
-    );
-    onOpenChange(false);
-    onSaved();
   }
 
   async function handleDelete() {
     if (!deal) return;
     setDeleting(true);
-    const { error } = await supabase.from("deals").delete().eq("id", deal.id);
-    setDeleting(false);
-    if (error) {
+    try {
+      await apiFetch(`/api/deals/${deal.id}`, {
+        method: "DELETE",
+      });
+      toast.success(t("toastDeleted"));
+      setConfirmDelete(false);
+      onOpenChange(false);
+      onSaved();
+    } catch {
       toast.error(t("toastFailedDelete"));
-      return;
+    } finally {
+      setDeleting(false);
     }
-    toast.success(t("toastDeleted"));
-    setConfirmDelete(false);
-    onOpenChange(false);
-    onSaved();
   }
 
   return (
@@ -328,7 +369,7 @@ export function DealForm({
 
               {linkedConversation && (
                 <Link
-                  href="/inbox"
+                  to={"/inbox" as never}
                   className="mt-1 inline-flex items-center gap-1.5 self-start rounded-md bg-primary/10 px-2 py-1 text-xs text-primary hover:bg-primary/20"
                 >
                   <MessageSquare className="h-3 w-3" />
@@ -400,9 +441,9 @@ export function DealForm({
                 className="h-9 w-full rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary"
               >
                 <option value="">{t("unassigned")}</option>
-                {profiles.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.full_name || p.email}
+                {assigneeOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
                   </option>
                 ))}
               </select>

@@ -1,176 +1,137 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ResolvedSession } from "./session";
 
-// getCurrentAccount resolves the caller's account context. The
-// regression this file guards (issue #294): account loading must NOT
-// depend on a PostgREST embedded FK join (`accounts!inner`), because a
-// stale schema cache makes that embed fail hard and blanks the whole
-// context. It must instead read the profile and then the account with
-// two plain point queries.
-
-// ------------------------------------------------------------
-// Chainable Supabase query-builder mock. Each `.from(table)` hands back
-// a thenable builder pre-loaded with the result queued for that table,
-// so we can assert which tables were queried and with what filters.
-// ------------------------------------------------------------
-interface BuilderCall {
-  table: string;
-  columns?: string;
-  eqArgs: [string, unknown][];
-}
-
-function makeClient(opts: {
-  user: { id: string } | null;
-  userErr?: unknown;
-  byTable: Record<string, { data: unknown; error: unknown }>;
-}) {
-  const calls: BuilderCall[] = [];
-
-  const from = (table: string) => {
-    const call: BuilderCall = { table, eqArgs: [] };
-    calls.push(call);
-    const builder = {
-      select(columns: string) {
-        call.columns = columns;
-        return builder;
-      },
-      eq(col: string, val: unknown) {
-        call.eqArgs.push([col, val]);
-        return builder;
-      },
-      maybeSingle() {
-        return Promise.resolve(
-          opts.byTable[table] ?? { data: null, error: null },
-        );
-      },
-    };
-    return builder;
-  };
-
-  return {
-    calls,
-    client: {
-      auth: {
-        getUser: () =>
-          Promise.resolve({
-            data: { user: opts.user },
-            error: opts.userErr ?? null,
-          }),
-      },
-      from,
-    },
-  };
-}
-
-const createClient = vi.fn();
-vi.mock("@/lib/supabase/server", () => ({
-  createClient: () => createClient(),
+const state = vi.hoisted(() => ({
+  session: null as ResolvedSession | null,
+  rows: [] as unknown[],
+  fakeDb: { __isMockDb: true },
 }));
 
-const { getCurrentAccount, UnauthorizedError, ForbiddenError } = await import(
-  "./account"
-);
+vi.mock("./session", () => ({
+  resolveSession: vi.fn(async () => state.session),
+}));
+
+vi.mock("@/db", () => ({
+  getDb: () => ({
+    ...state.fakeDb,
+    select: () => ({
+      from: () => ({
+        innerJoin: () => ({
+          innerJoin: () => ({
+            where: () => ({
+              limit: async () => state.rows,
+            }),
+          }),
+        }),
+      }),
+    }),
+  }),
+}));
+
+const {
+  getCurrentAccount,
+  requireRole,
+  UnauthorizedError,
+  ForbiddenError,
+} = await import("./account");
+
+const baseRow = {
+  userId: "user-1",
+  userEmail: "jane@acme.test",
+  emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+  userCreatedAt: new Date("2026-01-01T00:00:00Z"),
+  profileId: "prof-1",
+  fullName: "Jane Doe",
+  profileEmail: "jane@acme.test",
+  avatarUrl: null,
+  legacyRole: "user",
+  betaFeatures: [],
+  accountId: "acct-1",
+  accountRole: "owner",
+  accountName: "Acme",
+  defaultCurrency: "USD",
+  replyTargetMinutes: 5,
+};
+
+beforeEach(() => {
+  state.session = { userId: "user-1", sessionId: "sess-1" };
+  state.rows = [];
+});
 
 afterEach(() => {
   vi.clearAllMocks();
 });
 
 describe("getCurrentAccount", () => {
-  it("resolves context via a plain accounts lookup, not an embedded join", async () => {
-    const { client, calls } = makeClient({
-      user: { id: "user-1" },
-      byTable: {
-        profiles: {
-          data: { account_id: "acct-1", account_role: "owner" },
-          error: null,
-        },
-        accounts: { data: { id: "acct-1", name: "Acme" }, error: null },
-      },
-    });
-    createClient.mockReturnValue(client);
+  it("resolves user, profile, and account context from session + Drizzle query", async () => {
+    state.rows = [baseRow];
 
-    const ctx = await getCurrentAccount();
+    const ctx = await getCurrentAccount(new Request("https://app.test/api/me"));
 
     expect(ctx).toMatchObject({
       userId: "user-1",
+      sessionId: "sess-1",
       accountId: "acct-1",
       role: "owner",
-      account: { id: "acct-1", name: "Acme" },
-    });
-
-    // Two queries: profiles by user_id, then accounts by id. Neither
-    // selects an embedded relationship — the regression guard.
-    expect(calls.map((c) => c.table)).toEqual(["profiles", "accounts"]);
-    expect(calls[0].columns).not.toMatch(/accounts!/);
-    expect(calls[0].eqArgs).toEqual([["user_id", "user-1"]]);
-    expect(calls[1].columns).not.toMatch(/accounts!/);
-    expect(calls[1].eqArgs).toEqual([["id", "acct-1"]]);
-  });
-
-  it("throws UnauthorizedError when there is no session", async () => {
-    const { client } = makeClient({ user: null, byTable: {} });
-    createClient.mockReturnValue(client);
-    await expect(getCurrentAccount()).rejects.toBeInstanceOf(UnauthorizedError);
-  });
-
-  it("maps a profiles query error to 'Could not load account context'", async () => {
-    const { client } = makeClient({
-      user: { id: "user-1" },
-      byTable: {
-        profiles: { data: null, error: { code: "PGRST200" } },
+      account: {
+        id: "acct-1",
+        name: "Acme",
+        default_currency: "USD",
+        reply_target_minutes: 5,
+      },
+      profile: {
+        id: "prof-1",
+        user_id: "user-1",
+        full_name: "Jane Doe",
+        account_id: "acct-1",
+        account_role: "owner",
+      },
+      user: {
+        id: "user-1",
+        email: "jane@acme.test",
+        email_verified_at: "2026-01-01T00:00:00.000Z",
       },
     });
-    createClient.mockReturnValue(client);
-    await expect(getCurrentAccount()).rejects.toThrow(
-      "Could not load account context",
-    );
   });
 
-  it("maps an accounts query error to 'Could not load account context'", async () => {
-    // The exact #294 shape if the embed were still in play, but now on
-    // the decoupled accounts lookup: profile resolves, account read errors.
-    const { client } = makeClient({
-      user: { id: "user-1" },
-      byTable: {
-        profiles: {
-          data: { account_id: "acct-1", account_role: "admin" },
-          error: null,
-        },
-        accounts: { data: null, error: { code: "PGRST200" } },
-      },
-    });
-    createClient.mockReturnValue(client);
-    const err = await getCurrentAccount().catch((e) => e);
+  it("throws UnauthorizedError when there is no valid session", async () => {
+    state.session = null;
+    await expect(
+      getCurrentAccount(new Request("https://app.test/api/me")),
+    ).rejects.toBeInstanceOf(UnauthorizedError);
+  });
+
+  it("throws ForbiddenError when the user has no linked profile/account", async () => {
+    state.rows = [];
+    await expect(
+      getCurrentAccount(new Request("https://app.test/api/me")),
+    ).rejects.toThrow("Profile is not linked to an account");
+  });
+
+  it("throws ForbiddenError when the stored account role is unknown", async () => {
+    state.rows = [{ ...baseRow, accountRole: "superadmin" }];
+    const err = await getCurrentAccount(
+      new Request("https://app.test/api/me"),
+    ).catch((e) => e);
     expect(err).toBeInstanceOf(ForbiddenError);
-    expect(err.message).toBe("Could not load account context");
+    expect((err as Error).message).toBe("Unknown account role: superadmin");
+  });
+});
+
+describe("requireRole", () => {
+  it("allows callers whose role meets or exceeds the minimum", async () => {
+    state.rows = [{ ...baseRow, accountRole: "admin" }];
+    const ctx = await requireRole(
+      new Request("https://app.test/api/me"),
+      "agent",
+    );
+    expect(ctx.role).toBe("admin");
   });
 
-  it("rejects a profile not linked to an account", async () => {
-    const { client } = makeClient({
-      user: { id: "user-1" },
-      byTable: {
-        profiles: { data: { account_id: null, account_role: null }, error: null },
-      },
-    });
-    createClient.mockReturnValue(client);
-    await expect(getCurrentAccount()).rejects.toThrow(
-      "Profile is not linked to an account",
-    );
-  });
-
-  it("rejects an account_id that resolves to no readable account", async () => {
-    const { client } = makeClient({
-      user: { id: "user-1" },
-      byTable: {
-        profiles: {
-          data: { account_id: "acct-1", account_role: "viewer" },
-          error: null,
-        },
-        accounts: { data: null, error: null },
-      },
-    });
-    createClient.mockReturnValue(client);
-    await expect(getCurrentAccount()).rejects.toThrow(
-      "Profile is not linked to an account",
-    );
+  it("throws ForbiddenError when caller role is below the minimum", async () => {
+    state.rows = [{ ...baseRow, accountRole: "viewer" }];
+    await expect(
+      requireRole(new Request("https://app.test/api/me"), "agent"),
+    ).rejects.toBeInstanceOf(ForbiddenError);
   });
 });

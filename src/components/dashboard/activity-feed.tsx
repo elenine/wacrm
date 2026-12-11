@@ -1,6 +1,6 @@
 "use client"
 
-import Link from 'next/link'
+import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import {
   MessageSquare,
@@ -32,7 +32,7 @@ const KIND_ICON: Record<ActivityKind, ComponentType<{ className?: string }>> = {
   automation: Zap,
 }
 
-import { useTranslations } from 'next-intl'
+import { useTranslations } from "use-intl"
 
 export function ActivityFeed({ items, loading }: ActivityFeedProps) {
   const t = useTranslations('Dashboard.activityFeed')
@@ -55,7 +55,7 @@ export function ActivityFeed({ items, loading }: ActivityFeedProps) {
       <header className="flex items-center justify-between border-b border-border px-5 py-4">
         <h2 className="text-base font-medium text-foreground">{t('title')}</h2>
         <Link
-          href="/inbox"
+          to="/inbox"
           className="text-xs font-medium text-primary hover:text-primary/80"
         >
           {t('viewAll')}
@@ -101,7 +101,7 @@ export function ActivityFeed({ items, loading }: ActivityFeedProps) {
               return (
                 <li key={it.id} className={cn(stripe, 'transition-colors hover:bg-muted/40')}>
                   {it.href ? (
-                    <Link href={it.href} className="block">
+                    <Link to={it.href.split('?')[0] as never} search={(it.href.includes('?') ? Object.fromEntries(new URLSearchParams(it.href.split('?')[1])) : undefined) as never} className="block">
                       {row}
                     </Link>
                   ) : (

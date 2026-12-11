@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useCallback, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
+import { useEffect, useRef, useCallback } from "react";
 import type { Message, Conversation } from "@/types";
-import type { RealtimeChannel } from "@supabase/supabase-js";
+import { useRealtimeContext } from "@/hooks/use-realtime-provider";
 
 interface RealtimeEvent<T> {
   eventType: "INSERT" | "UPDATE" | "DELETE";
@@ -19,19 +18,13 @@ interface UseRealtimeOptions {
 }
 
 export function useRealtime({
-  channelName,
+  channelName: _channelName,
   onMessageEvent,
   onConversationEvent,
   enabled = true,
 }: UseRealtimeOptions) {
-  const channelRef = useRef<RealtimeChannel | null>(null);
-  const [isConnected, setIsConnected] = useState(false);
+  const { isConnected, subscribe } = useRealtimeContext();
 
-  // Store latest callbacks in refs to avoid re-subscribing when the
-  // parent re-renders with fresh closures. Assigned inside an effect
-  // so the mutation doesn't happen during render (React 19's refs
-  // rule) — subscribers only read `.current` inside async Realtime
-  // callbacks, which always run after the render that updates it.
   const onMessageRef = useRef(onMessageEvent);
   const onConversationRef = useRef(onConversationEvent);
   useEffect(() => {
@@ -42,53 +35,31 @@ export function useRealtime({
   useEffect(() => {
     if (!enabled) return;
 
-    const supabase = createClient();
-
-    const channel = supabase
-      .channel(channelName)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "messages" },
-        (payload) => {
-          onMessageRef.current?.({
-            eventType: payload.eventType as RealtimeEvent<Message>["eventType"],
-            new: payload.new as Message,
-            old: payload.old as Partial<Message>,
-          });
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "conversations" },
-        (payload) => {
-          onConversationRef.current?.({
-            eventType: payload.eventType as RealtimeEvent<Conversation>["eventType"],
-            new: payload.new as Conversation,
-            old: payload.old as Partial<Conversation>,
-          });
-        }
-      )
-      .subscribe((status) => {
-        setIsConnected(status === "SUBSCRIBED");
+    const unsubMsg = subscribe("messages", (event) => {
+      onMessageRef.current?.({
+        eventType: event.eventType,
+        new: event.new as unknown as Message,
+        old: event.old as unknown as Partial<Message>,
       });
+    });
 
-    channelRef.current = channel;
+    const unsubConv = subscribe("conversations", (event) => {
+      onConversationRef.current?.({
+        eventType: event.eventType,
+        new: event.new as unknown as Conversation,
+        old: event.old as unknown as Partial<Conversation>,
+      });
+    });
 
     return () => {
-      supabase.removeChannel(channel);
-      channelRef.current = null;
-      setIsConnected(false);
+      unsubMsg();
+      unsubConv();
     };
-  }, [channelName, enabled]);
+  }, [enabled, subscribe]);
 
   const unsubscribe = useCallback(() => {
-    if (channelRef.current) {
-      const supabase = createClient();
-      supabase.removeChannel(channelRef.current);
-      channelRef.current = null;
-      setIsConnected(false);
-    }
+    // Lifecycle managed by useEffect / RealtimeProvider.
   }, []);
 
-  return { isConnected, unsubscribe };
+  return { isConnected: enabled ? isConnected : false, unsubscribe };
 }

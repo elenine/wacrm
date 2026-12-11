@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { createClient } from '@/lib/supabase/client';
+import { apiFetch } from '@/lib/api-client';
 import type { MessageTemplate, WhatsAppAccountSummary } from '@/types';
 import { formatWhatsAppAccountLabel } from '@/lib/whatsapp/config-lookup';
 import { Button } from '@/components/ui/button';
@@ -14,7 +14,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Loader2, FileText, ArrowRight } from 'lucide-react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from "use-intl";
 
 const categoryColors: Record<string, string> = {
   Marketing: 'bg-purple-500/10 text-purple-400 border-purple-500/20',
@@ -47,29 +47,34 @@ export function Step1ChooseTemplate({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     async function fetchTemplates() {
       try {
-        const supabase = createClient();
         // Only APPROVED templates can be sent via Meta — anything else
         // would 400 at broadcast time. Hide them rather than letting
         // the user pick a template that will fail.
-        const { data, error: fetchError } = await supabase
-          .from('message_templates')
-          .select('*')
-          .eq('status', 'APPROVED')
-          .order('created_at', { ascending: false });
-
-        if (fetchError) throw fetchError;
-        setTemplates(data ?? []);
+        const res = await apiFetch<{ templates: MessageTemplate[] }>(
+          '/api/whatsapp/templates?status=APPROVED',
+        );
+        if (!cancelled) {
+          setTemplates(res.templates ?? []);
+        }
       } catch (err) {
-        setError(err instanceof Error ? err.message : t('chooseTemplate.errorLoad'));
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : t('chooseTemplate.errorLoad'));
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     }
 
-    fetchTemplates();
-  }, []);
+    void fetchTemplates();
+    return () => {
+      cancelled = true;
+    };
+  }, [t]);
 
   const selectedWabaId = useMemo(
     () =>

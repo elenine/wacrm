@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   parseAppSecrets,
   verifyMetaWebhookSignature,
@@ -110,10 +110,11 @@ describe("verifyMetaWebhookSignature", () => {
   describe("fail-closed when secret is missing", () => {
     const originalSecret = process.env.META_APP_SECRET;
     beforeEach(() => {
-      delete process.env.META_APP_SECRET;
+      vi.stubEnv("META_APP_SECRET", "");
+      delete (process.env as Record<string, string | undefined>).META_APP_SECRET;
     });
     afterEach(() => {
-      process.env.META_APP_SECRET = originalSecret;
+      vi.unstubAllEnvs();
     });
 
     it("rejects even a correctly-formed signature when no secret is configured", () => {

@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Info, Minus } from 'lucide-react'
-import { useTranslations } from 'next-intl'
+import { useTranslations } from "use-intl"
 
 import { Card } from '@/components/ui/card'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'

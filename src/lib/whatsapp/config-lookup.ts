@@ -1,4 +1,7 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { eq } from 'drizzle-orm';
+import type { Db } from '@/db';
+import { whatsappConfig } from '@/db/schema';
+import { serializeWhatsappConfig } from '@/db/serializers';
 import type { WhatsAppAccountSummary, WhatsAppConfig } from '@/types';
 
 export const WHATSAPP_ACCOUNT_SUMMARY_SELECT =
@@ -52,33 +55,31 @@ export function sortWhatsAppConfigs<T extends WhatsAppConfigLike>(rows: T[]): T[
   });
 }
 
-function normalizeRows<T>(data: unknown): T[] {
-  if (Array.isArray(data)) return data as T[];
-  if (data && typeof data === 'object') return [data as T];
-  return [];
-}
-
 /**
  * Fetch all `whatsapp_config` rows for an account, sorted default-first.
  */
 export async function listWhatsAppConfigs<T extends WhatsAppConfigLike = WhatsAppConfig>(
-  db: Pick<SupabaseClient, 'from'>,
+  db: Db,
   accountId: string,
-  select = '*',
+  _select?: string,
 ): Promise<{ configs: T[]; error: { message: string } | null }> {
-  const { data, error } = await db
-    .from('whatsapp_config')
-    .select(select)
-    .eq('account_id', accountId);
+  try {
+    const rows = await db
+      .select()
+      .from(whatsappConfig)
+      .where(eq(whatsappConfig.accountId, accountId));
 
-  if (error) {
-    return { configs: [], error };
+    const serialized = rows.map(serializeWhatsappConfig) as unknown as T[];
+    return {
+      configs: sortWhatsAppConfigs(serialized),
+      error: null,
+    };
+  } catch (err) {
+    return {
+      configs: [],
+      error: { message: err instanceof Error ? err.message : String(err) },
+    };
   }
-
-  return {
-    configs: sortWhatsAppConfigs(normalizeRows<T>(data)),
-    error: null,
-  };
 }
 
 export interface ResolveWhatsAppConfigOptions {
@@ -99,14 +100,14 @@ export interface ResolveWhatsAppConfigOptions {
  * 0, 1, or N rows without calling `.single()` / `.maybeSingle()`.
  */
 export async function resolveWhatsAppConfig<T extends WhatsAppConfigLike = WhatsAppConfig>(
-  db: Pick<SupabaseClient, 'from'>,
+  db: Db,
   accountId: string,
   options: ResolveWhatsAppConfigOptions = {},
 ): Promise<{ config: T | null; configs: T[]; error: { message: string } | null }> {
   const { configs, error } = await listWhatsAppConfigs<T>(
     db,
     accountId,
-    options.select ?? '*',
+    options.select,
   );
 
   if (error) {

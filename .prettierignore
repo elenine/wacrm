@@ -9,3 +9,7 @@ package-lock.json
 supabase/migrations
 public/opus
 .private
+.dev.vars
+.dev.vars.*
+dist
+.wrangler

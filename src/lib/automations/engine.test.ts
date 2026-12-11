@@ -1,6 +1,20 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import type { SQL } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
+import {
+  automationLogs,
+  automationPendingExecutions,
+  automations,
+  automationSteps,
+  contactCustomValues,
+  contacts,
+  conversations,
+  customFields,
+} from "@/db/schema";
 
-// Shared mock state for the service-role client. Lives in a hoisted block
+const pgDialect = new PgDialect();
+
+// Shared mock state for the DB. Lives in a hoisted block
 // so the vi.mock factory below can close over it.
 const h = vi.hoisted(() => ({
   state: {
@@ -22,145 +36,320 @@ const h = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("./admin-client", () => {
+function toDate(v: unknown): Date {
+  return v instanceof Date ? v : new Date(String(v ?? "2026-01-01T00:00:00Z"));
+}
+
+function tableNameOf(table: unknown): string {
+  if (table === automationPendingExecutions) return "automation_pending_executions";
+  if (table === contacts) return "contacts";
+  if (table === conversations) return "conversations";
+  if (table === customFields) return "custom_fields";
+  if (table === contactCustomValues) return "contact_custom_values";
+  if (table === automations) return "automations";
+  if (table === automationLogs) return "automation_logs";
+  if (table === automationSteps) return "automation_steps";
+  return "other";
+}
+
+function camelToSnakePatch(patch: Record<string, unknown>): Record<string, unknown> {
+  const map: Record<string, string> = {
+    automationId: "automation_id",
+    accountId: "account_id",
+    userId: "user_id",
+    contactId: "contact_id",
+    logId: "log_id",
+    parentStepId: "parent_step_id",
+    nextStepPosition: "next_step_position",
+    parkedStepId: "parked_step_id",
+    runAt: "run_at",
+    claimedAt: "claimed_at",
+    triggerEvent: "trigger_event",
+    stepsExecuted: "steps_executed",
+    errorMessage: "error_message",
+    customFieldId: "custom_field_id",
+    createdAt: "created_at",
+    updatedAt: "updated_at",
+  };
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(patch)) {
+    const snake = map[k] ?? k;
+    out[snake] = v instanceof Date ? v.toISOString() : v;
+  }
+  return out;
+}
+
+function toDbRow(tableName: string, r: Record<string, unknown>): Record<string, unknown> {
+  if (tableName === "automations") {
+    return {
+      id: r.id,
+      accountId: r.account_id ?? "acct-1",
+      userId: r.user_id ?? "u1",
+      name: r.name ?? "Auto",
+      description: r.description ?? null,
+      triggerType: r.trigger_type,
+      triggerConfig: r.trigger_config ?? {},
+      isActive: r.is_active ?? true,
+      executionCount: r.execution_count ?? 0,
+      lastExecutedAt: r.last_executed_at ? toDate(r.last_executed_at) : null,
+      createdAt: toDate(r.created_at),
+      updatedAt: toDate(r.updated_at ?? r.created_at),
+    };
+  }
+  if (tableName === "automation_steps") {
+    return {
+      id: r.id,
+      automationId: r.automation_id,
+      parentStepId: r.parent_step_id ?? null,
+      branch: r.branch ?? null,
+      stepType: r.step_type,
+      stepConfig: r.step_config ?? {},
+      position: r.position ?? 0,
+      createdAt: toDate(r.created_at),
+    };
+  }
+  if (tableName === "automation_pending_executions") {
+    return {
+      id: r.id,
+      automationId: r.automation_id,
+      accountId: r.account_id ?? "acct-1",
+      userId: r.user_id ?? "u1",
+      contactId: r.contact_id ?? null,
+      logId: r.log_id,
+      parentStepId: r.parent_step_id ?? null,
+      branch: r.branch ?? null,
+      nextStepPosition: r.next_step_position ?? 0,
+      parkedStepId: r.parked_step_id ?? null,
+      context: r.context ?? {},
+      runAt: toDate(r.run_at),
+      status: r.status ?? "pending",
+      claimedAt: r.claimed_at ? toDate(r.claimed_at) : null,
+      createdAt: toDate(r.created_at),
+    };
+  }
+  if (tableName === "automation_logs") {
+    return {
+      id: r.id ?? "log1",
+      automationId: r.automation_id ?? "auto-1",
+      userId: r.user_id ?? "u1",
+      accountId: r.account_id ?? "acct-1",
+      contactId: r.contact_id ?? null,
+      triggerEvent: r.trigger_event ?? "manual",
+      stepsExecuted: r.steps_executed ?? [],
+      status: r.status ?? "success",
+      errorMessage: r.error_message ?? null,
+      createdAt: toDate(r.created_at),
+    };
+  }
+  return { ...r };
+}
+
+type Filter = [string, string, unknown];
+
+function parseFilters(cond: unknown): Filter[] {
+  if (!cond) return [];
+  const { sql: sqlStr, params } = pgDialect.sqlToQuery(cond as SQL);
+  const parts = sqlStr
+    .replace(/^\(/, "")
+    .replace(/\)$/, "")
+    .split(/\s+and\s+/i);
+  const filters: Filter[] = [];
+  for (const raw of parts) {
+    const clause = raw.replace(/^\(+|\)+$/g, "").trim();
+    if (!clause) continue;
+    const isNullM = clause.match(/(?:"[^"]+"\.)?"([^"]+)"\s+is\s+null/i);
+    if (isNullM) {
+      filters.push(["is", isNullM[1], null]);
+      continue;
+    }
+    const cmpM = clause.match(/(?:"[^"]+"\.)?"([^"]+)"\s*(=|>=|>|<=|<)\s*\$(\d+)/);
+    if (cmpM) {
+      const opMap: Record<string, string> = {
+        "=": "eq",
+        ">=": "gte",
+        ">": "gt",
+        "<=": "lte",
+        "<": "lt",
+      };
+      const rawVal = params[Number(cmpM[3]) - 1];
+      const val = rawVal instanceof Date ? rawVal.toISOString() : rawVal;
+      filters.push([opMap[cmpM[2]], cmpM[1], val]);
+    }
+  }
+  return filters;
+}
+
+vi.mock("@/db/services/automations", () => ({
+  incrementAutomationExecutionCount: vi.fn(async () => undefined),
+}));
+
+vi.mock("@/db", () => {
   const { state } = h;
 
-  type Filter = [string, string, unknown];
+  function normCmp(v: unknown): unknown {
+    return v instanceof Date ? v.toISOString() : v;
+  }
 
-  // Applies the recorded filters to an in-memory row, so scoped reads
-  // (branch children, a contact's parked run) behave like the real query.
   function matches(row: Record<string, unknown>, filters: Filter[]) {
     return filters.every(([op, k, v]) => {
-      const cell = row[k] ?? null;
-      if (op === "eq") return cell === v;
-      if (op === "is") return cell === v;
-      if (op === "gte") return (cell as number | string) >= (v as number | string);
-      if (op === "gt") return (cell as number | string) > (v as number | string);
-      if (op === "lte") return (cell as number | string) <= (v as number | string);
-      if (op === "lt") return cell !== null && (cell as number | string) < (v as number | string);
+      const cell = normCmp(row[k] ?? null);
+      const rhs = normCmp(v);
+      if (op === "eq") return cell === rhs;
+      if (op === "is") return cell === rhs;
+      if (op === "gte") return (cell as number | string) >= (rhs as number | string);
+      if (op === "gt") return (cell as number | string) > (rhs as number | string);
+      if (op === "lte") return (cell as number | string) <= (rhs as number | string);
+      if (op === "lt") return cell !== null && (cell as number | string) < (rhs as number | string);
       return true;
     });
   }
 
-  function resolve(ops: {
+  async function execOp(ops: {
     table: string;
-    type: string;
-    payload?: unknown;
+    type: "select" | "insert" | "update" | "delete";
+    payload?: Record<string, unknown>;
     filters: Filter[];
-    single: boolean;
-  }) {
+  }): Promise<Record<string, unknown>[]> {
     const { table, type } = ops;
-    const one = <T,>(rows: T[]) => (ops.single ? rows[0] ?? null : rows);
     if (table === "automation_pending_executions") {
       if (type === "insert" && state.pendingInsertError) {
-        return { data: null, error: state.pendingInsertError };
+        throw new Error(state.pendingInsertError.message);
       }
       if (type === "insert") {
+        const snake = camelToSnakePatch(ops.payload ?? {});
         const row = {
           id: `p${state.pending.length + 1}`,
           created_at: new Date(Date.now() + state.pending.length).toISOString(),
-          ...(ops.payload as Record<string, unknown>),
+          ...snake,
         };
         state.pending.push(row);
-        return { data: row, error: null };
+        return [toDbRow(table, row)];
       }
       if (type === "update" && state.pendingUpdateError) {
-        return { data: null, error: state.pendingUpdateError };
+        throw new Error(state.pendingUpdateError.message);
       }
       const hit = state.pending.filter((r) => matches(r, ops.filters));
       if (type === "update") {
-        hit.forEach((r) => Object.assign(r, ops.payload as Record<string, unknown>));
+        const snake = camelToSnakePatch(ops.payload ?? {});
+        hit.forEach((r) => Object.assign(r, snake));
       }
-      return { data: one(hit), error: null };
+      return hit.map((r) => toDbRow(table, r));
     }
     if (table === "contacts") {
       if (type === "update") {
         state.updateCalls.push({ table, filters: ops.filters });
-        return { data: null, error: null };
+        return [];
       }
-      // ownership guard / condition read
-      return { data: state.owned, error: null };
+      return state.owned ? [state.owned] : [];
     }
     if (table === "conversations") {
-      return { data: state.ownedConversation, error: null };
+      return state.ownedConversation ? [state.ownedConversation] : [];
     }
     if (table === "custom_fields") {
-      // account-scoped ownership lookup for a custom field definition
-      return { data: state.ownedCustomField, error: null };
+      return state.ownedCustomField ? [state.ownedCustomField] : [];
     }
     if (table === "contact_custom_values") {
-      if (type === "upsert") {
-        state.upsertCalls.push({ table, payload: ops.payload });
-        return { data: null, error: null };
+      if (type === "insert") {
+        state.upsertCalls.push({
+          table,
+          payload: camelToSnakePatch(ops.payload ?? {}),
+        });
       }
-      return { data: null, error: null };
+      return [];
     }
     if (table === "automations") {
-      // The dispatch list query (no id filter) keeps returning every row,
-      // as it always has; a by-id lookup (resume) gets the matching row.
       const byId = ops.filters.some(([, k]) => k === "id");
-      if (!byId) return { data: state.automations, error: null };
-      return { data: one(state.automations.filter((r) => matches(r, ops.filters))), error: null };
+      const rows = byId
+        ? state.automations.filter((r) => matches(r, ops.filters))
+        : state.automations;
+      return rows.map((r) => toDbRow(table, r));
     }
     if (table === "automation_logs") {
+      const snake = camelToSnakePatch(ops.payload ?? {});
       if (type === "insert") {
-        state.logInserts.push(ops.payload as Record<string, unknown>);
-        return { data: { id: "log1" }, error: null };
+        state.logInserts.push(snake);
+        return [{ id: "log1", ...toDbRow(table, snake) }];
       }
       if (type === "update") {
-        state.logUpdates.push(ops.payload as Record<string, unknown>);
-        return { data: null, error: null };
+        state.logUpdates.push(snake);
+        return [];
       }
-      return { data: { steps_executed: [], status: "success" }, error: null };
+      return [toDbRow(table, { steps_executed: [], status: "success" })];
     }
     if (table === "automation_steps") {
       const rows = state.steps
         .filter((r) => matches(r, ops.filters))
         .sort((a, b) => (a.position as number) - (b.position as number));
-      return { data: one(rows), error: null };
+      return rows.map((r) => toDbRow(table, r));
     }
-    return { data: null, error: null };
+    return [];
   }
 
-  function builder(table: string) {
-    const ops = {
-      table,
-      type: "select",
-      payload: undefined as unknown,
-      filters: [] as [string, string, unknown][],
-      single: false,
-    };
-    const b: Record<string, unknown> = {
-      select: () => b,
-      insert: (p: unknown) => ((ops.type = "insert"), (ops.payload = p), b),
-      update: (p: unknown) => ((ops.type = "update"), (ops.payload = p), b),
-      delete: () => ((ops.type = "delete"), b),
-      upsert: (p: unknown) => ((ops.type = "upsert"), (ops.payload = p), b),
-      eq: (k: string, v: unknown) => (ops.filters.push(["eq", k, v]), b),
-      is: (k: string, v: unknown) => (ops.filters.push(["is", k, v]), b),
-      gte: (k: string, v: unknown) => (ops.filters.push(["gte", k, v]), b),
-      gt: (k: string, v: unknown) => (ops.filters.push(["gt", k, v]), b),
-      lte: (k: string, v: unknown) => (ops.filters.push(["lte", k, v]), b),
-      lt: (k: string, v: unknown) => (ops.filters.push(["lt", k, v]), b),
-      order: () => b,
-      limit: () => b,
-      single: () => ((ops.single = true), Promise.resolve(resolve(ops))),
-      maybeSingle: () => ((ops.single = true), Promise.resolve(resolve(ops))),
-      then: (onF: (v: unknown) => unknown, onR?: (e: unknown) => unknown) =>
-        Promise.resolve(resolve(ops)).then(onF, onR),
-    };
-    return b;
-  }
-
-  return {
-    supabaseAdmin: () => ({
-      from: (t: string) => {
-        state.fromCalls.push(t);
-        return builder(t);
+  const fakeDb = {
+    select: () => ({
+      from: (tbl: unknown) => {
+        const table = tableNameOf(tbl);
+        state.fromCalls.push(table);
+        let filters: Filter[] = [];
+        const exec = () => execOp({ table, type: "select", filters });
+        const chain = {
+          where: (c: unknown) => {
+            filters = parseFilters(c);
+            return chain;
+          },
+          orderBy: () => chain,
+          limit: () => exec(),
+          then: (
+            resolve: (v: unknown[]) => unknown,
+            reject?: (e: unknown) => unknown,
+          ) => exec().then(resolve, reject),
+        };
+        return chain;
       },
-      rpc: () => Promise.resolve({ error: null }),
     }),
+    insert: (tbl: unknown) => {
+      const table = tableNameOf(tbl);
+      state.fromCalls.push(table);
+      return {
+        values: (payload: Record<string, unknown>) => {
+          const exec = () =>
+            execOp({ table, type: "insert", payload, filters: [] });
+          return {
+            onConflictDoUpdate: () => exec(),
+            onConflictDoNothing: () => ({
+              returning: () => exec(),
+            }),
+            returning: () => exec(),
+            then: (
+              resolve: (v: unknown[]) => unknown,
+              reject?: (e: unknown) => unknown,
+            ) => exec().then(resolve, reject),
+          };
+        },
+      };
+    },
+    update: (tbl: unknown) => {
+      const table = tableNameOf(tbl);
+      state.fromCalls.push(table);
+      return {
+        set: (payload: Record<string, unknown>) => ({
+          where: (c: unknown) => {
+            const filters = parseFilters(c);
+            const exec = () => execOp({ table, type: "update", payload, filters });
+            return {
+              returning: () => exec(),
+              then: (
+                resolve: (v: unknown[]) => unknown,
+                reject?: (e: unknown) => unknown,
+              ) => exec().then(resolve, reject),
+            };
+          },
+        }),
+      };
+    },
   };
+
+  return { getDb: () => fakeDb };
 });
 
 vi.mock("./meta-send", () => ({

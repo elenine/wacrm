@@ -1,16 +1,15 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
-
+import type { Db } from "@/db";
 import {
   runAutomationsForTrigger,
   type AutomationContext,
-} from '@/lib/automations/engine';
-import { addContactTagIfAbsent } from './tag-write';
-import { MAX_TAG_CHAIN_DEPTH, getTagChainDepth } from './tag-chain';
+} from "@/lib/automations/engine";
+import { addContactTagIfAbsent } from "./tag-write";
+import { MAX_TAG_CHAIN_DEPTH, getTagChainDepth } from "./tag-chain";
 
-export { MAX_TAG_CHAIN_DEPTH, getTagChainDepth } from './tag-chain';
+export { MAX_TAG_CHAIN_DEPTH, getTagChainDepth } from "./tag-chain";
 
 interface AddContactTagAndDispatchInput {
-  db: SupabaseClient;
+  db: Db;
   accountId: string;
   contactId: string;
   tagId: string;
@@ -20,7 +19,7 @@ interface AddContactTagAndDispatchInput {
 export interface AddContactTagResult {
   added: boolean;
   dispatched: boolean;
-  reason?: 'duplicate' | 'max_depth';
+  reason?: "duplicate" | "max_depth";
 }
 
 /**
@@ -28,7 +27,7 @@ export interface AddContactTagResult {
  * newly-created join and caps chained tag automations to avoid loops.
  */
 export async function addContactTagAndDispatch(
-  input: AddContactTagAndDispatchInput
+  input: AddContactTagAndDispatchInput,
 ): Promise<AddContactTagResult> {
   const added = await addContactTagIfAbsent(input.db, {
     accountId: input.accountId,
@@ -36,22 +35,22 @@ export async function addContactTagAndDispatch(
     tagId: input.tagId,
   });
 
-  if (!added) return { added: false, dispatched: false, reason: 'duplicate' };
+  if (!added) return { added: false, dispatched: false, reason: "duplicate" };
 
   const depth = getTagChainDepth(input.context);
   if (depth >= MAX_TAG_CHAIN_DEPTH) {
-    console.warn('[automations] tag_added chain depth limit reached', {
+    console.warn("[automations] tag_added chain depth limit reached", {
       accountId: input.accountId,
       contactId: input.contactId,
       tagId: input.tagId,
       depth,
     });
-    return { added: true, dispatched: false, reason: 'max_depth' };
+    return { added: true, dispatched: false, reason: "max_depth" };
   }
 
   await runAutomationsForTrigger({
     accountId: input.accountId,
-    triggerType: 'tag_added',
+    triggerType: "tag_added",
     contactId: input.contactId,
     context: {
       ...input.context,

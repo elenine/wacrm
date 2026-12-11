@@ -7,8 +7,8 @@ import {
   useState,
   type ReactNode,
 } from "react"
-import { useRouter } from "next/navigation"
-import { useTranslations } from "next-intl"
+import { useNavigate } from "@tanstack/react-router"
+import { useTranslations } from "use-intl"
 import { toast } from "sonner"
 import {
   ArrowLeft,
@@ -61,7 +61,6 @@ import {
   blankListPayload,
 } from "@/components/interactive/interactive-builder"
 import { interactivePayloadPreviewText } from "@/lib/whatsapp/interactive"
-import { createClient } from "@/lib/supabase/client"
 import {
   childPath,
   insertAt,
@@ -266,6 +265,16 @@ function useResources(): AutomationResources {
   return useContext(ResourcesContext)
 }
 
+async function safeJson<T>(url: string): Promise<T | null> {
+  try {
+    const res = await fetch(url, { cache: "no-store" })
+    if (!res.ok) return null
+    return (await res.json()) as T
+  } catch {
+    return null
+  }
+}
+
 function ResourcesProvider({ children }: { children: ReactNode }) {
   const [tags, setTags] = useState<TagRecord[]>([])
   const [members, setMembers] = useState<AccountMember[]>([])
@@ -276,48 +285,48 @@ function ResourcesProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false
-    const supabase = createClient()
 
-    // Tags, templates and custom fields come straight from the DB — RLS
-    // scopes them to the caller's account. Only APPROVED templates can
-    // actually be sent (anything else 400s at send time), matching the
-    // broadcast picker.
+    // Tags, templates, custom fields, pipelines and members come from the
+    // account-scoped API routes. Only APPROVED templates can actually be sent
+    // (anything else 400s at send time), matching the broadcast picker.
     void (async () => {
-      const [tagsRes, templatesRes, customFieldsRes, pipelinesRes, stagesRes] =
-        await Promise.all([
-          supabase.from("tags").select("*").order("name"),
-          supabase
-            .from("message_templates")
-            .select("*")
-            .eq("status", "APPROVED")
-            .order("name"),
-          supabase.from("custom_fields").select("*").order("field_name"),
-          supabase.from("pipelines").select("id, name").order("name"),
-          supabase
-            .from("pipeline_stages")
-            .select("id, name, pipeline_id, position")
-            .order("position"),
-        ])
+      const [
+        tagsJson,
+        templatesJson,
+        customFieldsJson,
+        pipelinesJson,
+        membersJson,
+      ] = await Promise.all([
+        safeJson<{ tags?: TagRecord[] }>("/api/tags"),
+        safeJson<{ templates?: MessageTemplate[] }>(
+          "/api/whatsapp/templates?status=APPROVED",
+        ),
+        safeJson<{ custom_fields?: CustomField[] }>("/api/custom-fields"),
+        safeJson<{
+          pipelines?: Array<PipelineOption & { stages?: PipelineStageOption[] }>
+        }>("/api/pipelines"),
+        safeJson<{ members?: AccountMember[] }>("/api/account/members"),
+      ])
       if (cancelled) return
-      setTags((tagsRes.data as TagRecord[] | null) ?? [])
-      setTemplates((templatesRes.data as MessageTemplate[] | null) ?? [])
-      setCustomFields((customFieldsRes.data as CustomField[] | null) ?? [])
-      setPipelines((pipelinesRes.data as PipelineOption[] | null) ?? [])
-      setStages((stagesRes.data as PipelineStageOption[] | null) ?? [])
-    })()
 
-    // Members go through the API so we inherit its email-visibility
-    // rules (agents/viewers don't see emails). Unreachable on older
-    // deployments → pickers fall back to a raw agent-id input.
-    void (async () => {
-      try {
-        const res = await fetch("/api/account/members", { cache: "no-store" })
-        if (!res.ok) return
-        const json = (await res.json()) as { members?: AccountMember[] }
-        if (!cancelled) setMembers(json.members ?? [])
-      } catch {
-        // Members endpoint absent — caller falls back to raw input.
-      }
+      setTags(tagsJson?.tags ?? [])
+      setTemplates(
+        [...(templatesJson?.templates ?? [])].sort((a, b) =>
+          a.name.localeCompare(b.name),
+        ),
+      )
+      setCustomFields(customFieldsJson?.custom_fields ?? [])
+
+      const loadedPipelines = [...(pipelinesJson?.pipelines ?? [])].sort(
+        (a, b) => a.name.localeCompare(b.name),
+      )
+      setPipelines(loadedPipelines.map(({ id, name }) => ({ id, name })))
+      setStages(
+        loadedPipelines.flatMap((p) =>
+          [...(p.stages ?? [])].sort((a, b) => a.position - b.position),
+        ),
+      )
+      setMembers(membersJson?.members ?? [])
     })()
 
     return () => {
@@ -653,7 +662,7 @@ function SendTemplateFields({
 // ------------------------------------------------------------
 
 export function AutomationBuilder({ initial }: { initial: BuilderInitial }) {
-  const router = useRouter()
+  const navigate = useNavigate()
   const t = useTranslations("Automations.builder")
   const isEditing = !!initial.id
   const [state, setState] = useState<BuilderInitial>(initial)
@@ -714,7 +723,11 @@ export function AutomationBuilder({ initial }: { initial: BuilderInitial }) {
             body: JSON.stringify(payload),
           })
 
-      const body = await res.json().catch(() => ({}))
+      const body = (await res.json().catch(() => ({}))) as {
+        issues?: Array<{ path?: string; message?: string }>
+        error?: string
+        automation?: { id?: string }
+      }
       if (!res.ok) {
         // If the server blocked activation with validation issues,
         // surface the first concrete problem so the user can fix it
@@ -732,7 +745,11 @@ export function AutomationBuilder({ initial }: { initial: BuilderInitial }) {
       }
       toast.success(isEditing ? t("toasts.saved") : t("toasts.created"))
       if (!isEditing && body?.automation?.id) {
-        router.replace(`/automations/${body.automation.id}/edit`)
+        void navigate({
+          to: "/automations/$id/edit",
+          params: { id: body.automation.id as string },
+          replace: true,
+        })
       }
     } finally {
       setSaving(false)
@@ -747,7 +764,7 @@ export function AutomationBuilder({ initial }: { initial: BuilderInitial }) {
       <header className="flex flex-shrink-0 items-center gap-2 border-b border-border bg-card/80 px-3 py-3 sm:gap-3 sm:px-4">
         <button
           type="button"
-          onClick={() => router.push("/automations")}
+          onClick={() => void navigate({ to: "/automations" })}
           className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           aria-label={t("backToAutomations")}
         >

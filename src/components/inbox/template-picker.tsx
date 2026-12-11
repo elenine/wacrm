@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
+import { apiFetch } from "@/lib/api-client";
 import type { MessageTemplate, WhatsAppAccountSummary } from "@/types";
 import { formatWhatsAppAccountLabel } from "@/lib/whatsapp/config-lookup";
 import { Button } from "@/components/ui/button";
@@ -33,7 +33,7 @@ import {
   extractTemplateVariables,
   extractVariableIndices,
 } from "@/lib/whatsapp/template-validators";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 
 export interface TemplateSendValues {
   body: string[];
@@ -116,37 +116,23 @@ export function TemplatePicker({
     let cancelled = false;
     (async () => {
       setLoading(true);
-      const supabase = createClient();
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
-      if (!user) {
+      try {
+        const data = await apiFetch<{ templates?: MessageTemplate[] }>(
+          "/api/whatsapp/templates?status=APPROVED",
+        );
         if (!cancelled) {
+          setTemplates(data.templates ?? []);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.error("Failed to fetch templates:", error);
           setTemplates([]);
+        }
+      } finally {
+        if (!cancelled) {
           setLoading(false);
         }
-        return;
       }
-
-      // Scope by RLS (message_templates_select → is_account_member), NOT by
-      // user_id. Templates are account-owned, so filtering on the caller's
-      // user_id hid templates that a teammate created — leaving them unable
-      // to send approved templates in a shared account.
-      const { data, error } = await supabase
-        .from("message_templates")
-        .select("*")
-        .eq("status", "APPROVED")
-        .order("created_at", { ascending: false });
-
-      if (cancelled) return;
-      if (error) {
-        console.error("Failed to fetch templates:", error);
-        setTemplates([]);
-      } else {
-        setTemplates((data as MessageTemplate[]) ?? []);
-      }
-      setLoading(false);
     })();
 
     return () => {

@@ -1,4 +1,6 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
+import { and, eq } from "drizzle-orm";
+import type { Db } from "@/db";
+import { flowRunEvents, flowRuns } from "@/db/schema";
 import { resolveFallbackPolicy } from "./fallback";
 
 const MS_PER_HOUR = 1000 * 60 * 60;
@@ -23,28 +25,27 @@ export function checkRunTimeout(
 }
 
 export async function markRunTimedOut(
-  db: SupabaseClient,
+  db: Db,
   runId: string,
   check: RunTimeoutCheck,
   reason: string,
   now: Date,
 ): Promise<boolean> {
-  const { data: updated } = await db
-    .from("flow_runs")
-    .update({
+  const updated = await db
+    .update(flowRuns)
+    .set({
       status: "timed_out",
-      ended_at: now.toISOString(),
-      end_reason: reason,
+      endedAt: now,
+      endReason: reason,
     })
-    .eq("id", runId)
-    .eq("status", "active")
-    .select("id");
+    .where(and(eq(flowRuns.id, runId), eq(flowRuns.status, "active")))
+    .returning({ id: flowRuns.id });
 
-  if (!Array.isArray(updated) || updated.length === 0) return false;
+  if (updated.length === 0) return false;
 
-  await db.from("flow_run_events").insert({
-    flow_run_id: runId,
-    event_type: "timeout",
+  await db.insert(flowRunEvents).values({
+    flowRunId: runId,
+    eventType: "timeout",
     payload: {
       age_hours: Math.round(check.ageHours * 10) / 10,
       policy_hours: check.policyHours,

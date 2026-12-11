@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { MessageSquare } from 'lucide-react'
-import { useFormatter, useTranslations } from 'next-intl'
+import { useFormatter, useTranslations } from "use-intl"
 
 import { BarChart } from '@/components/tremor/bar-chart'
 import {

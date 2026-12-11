@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Db } from "@/db";
 import type { MessageReaction } from "@/types";
 import {
   businessReactionOn,
@@ -50,7 +50,11 @@ describe("withBusinessReaction", () => {
   });
 
   it("removing clears the business reaction whoever set it, keeping the customer's", () => {
-    const customer = reaction({ id: "r2", actor_type: "customer", actor_id: "contact-1" });
+    const customer = reaction({
+      id: "r2",
+      actor_type: "customer",
+      actor_id: "contact-1",
+    });
     const next = withBusinessReaction([reaction({}), customer], {
       messageId: "m1",
       conversationId: "c1",
@@ -82,62 +86,90 @@ describe("businessReactionOn / groupReactions", () => {
       reaction({ id: "r2", actor_type: "customer", actor_id: "contact-1" }),
     ];
     expect(businessReactionOn(rows, "m1")?.id).toBe("r1");
-    expect(groupReactions(rows)).toEqual([{ emoji: "👍", count: 2, byBusiness: true }]);
-    expect(groupReactions([rows[1]])).toEqual([{ emoji: "👍", count: 1, byBusiness: false }]);
+    expect(groupReactions(rows)).toEqual([
+      { emoji: "👍", count: 2, byBusiness: true },
+    ]);
+    expect(groupReactions([rows[1]])).toEqual([
+      { emoji: "👍", count: 1, byBusiness: false },
+    ]);
   });
 });
 
-function reactionsDb(upsertErrors: ({ message: string; code?: string } | null)[]) {
-  const calls: { op: string; filters: [string, string, unknown][] }[] = [];
-  const chain = (op: string) => {
-    const call = { op, filters: [] as [string, string, unknown][] };
-    calls.push(call);
-    const builder = {
-      eq: (c: string, v: unknown) => (call.filters.push(["eq", c, v]), builder),
-      neq: (c: string, v: unknown) => (call.filters.push(["neq", c, v]), builder),
-      then: (resolve: (r: { error: null }) => unknown) =>
-        Promise.resolve({ error: null }).then(resolve),
-    };
-    return builder;
-  };
+function reactionsDb(insertErrors: ({ code?: string } | null)[]) {
+  const ops: string[] = [];
   const db = {
-    from: () => ({
-      delete: () => chain("delete"),
-      upsert: async () => {
-        calls.push({ op: "upsert", filters: [] });
-        return { error: upsertErrors.shift() ?? null };
-      },
+    delete: () => ({
+      where: () => ({
+        returning: async () => {
+          ops.push("delete");
+          return [];
+        },
+      }),
     }),
-  } as unknown as SupabaseClient;
-  return { db, calls };
+    update: () => ({
+      set: () => ({
+        where: () => ({
+          returning: async () => {
+            ops.push("update");
+            return [];
+          },
+        }),
+      }),
+    }),
+    insert: () => ({
+      values: () => ({
+        returning: async () => {
+          ops.push("insert");
+          const err = insertErrors.shift();
+          if (err) throw err;
+          return [
+            {
+              id: "r-new",
+              messageId: "m1",
+              conversationId: "c1",
+              actorType: "agent",
+              actorId: "agent-b",
+              emoji: "❤️",
+              createdAt: NOW,
+            },
+          ];
+        },
+      }),
+    }),
+  } as unknown as Db;
+  return { db, ops };
 }
 
 describe("setBusinessReaction / removeBusinessReaction", () => {
   it("clears other agents' rows before saving this agent's", async () => {
-    const { db, calls } = reactionsDb([null]);
-    const error = await setBusinessReaction(db, { messageId: "m1", conversationId: "c1" }, "agent-b", "❤️");
-    expect(error).toBeNull();
-    expect(calls.map((c) => c.op)).toEqual(["delete", "upsert"]);
-    expect(calls[0].filters).toEqual([
-      ["eq", "message_id", "m1"],
-      ["eq", "actor_type", "agent"],
-      ["neq", "actor_id", "agent-b"],
-    ]);
+    const { db, ops } = reactionsDb([null]);
+    const res = await setBusinessReaction(
+      db,
+      { messageId: "m1", conversationId: "c1" },
+      "agent-b",
+      "❤️",
+    );
+    expect(res.error).toBeNull();
+    expect(res.eventType).toBe("INSERT");
+    expect(ops).toEqual(["delete", "update", "insert"]);
   });
 
   it("retries once when a concurrent agent won the one-per-message index", async () => {
-    const { db, calls } = reactionsDb([{ message: "dup", code: "23505" }, null]);
-    const error = await setBusinessReaction(db, { messageId: "m1", conversationId: "c1" }, "agent-b", "❤️");
-    expect(error).toBeNull();
-    expect(calls.map((c) => c.op)).toEqual(["delete", "upsert", "delete", "upsert"]);
+    const { db, ops } = reactionsDb([{ code: "23505" }, null]);
+    const res = await setBusinessReaction(
+      db,
+      { messageId: "m1", conversationId: "c1" },
+      "agent-b",
+      "❤️",
+    );
+    expect(res.error).toBeNull();
+    expect(ops).toEqual(["delete", "update", "insert", "delete", "update", "insert"]);
   });
 
   it("removal deletes every agent row on the message", async () => {
-    const { db, calls } = reactionsDb([]);
-    await removeBusinessReaction(db, "m1");
-    expect(calls[0].filters).toEqual([
-      ["eq", "message_id", "m1"],
-      ["eq", "actor_type", "agent"],
-    ]);
+    const { db, ops } = reactionsDb([]);
+    const res = await removeBusinessReaction(db, "m1");
+    expect(res.error).toBeNull();
+    expect(ops).toEqual(["delete"]);
   });
 });

@@ -1,5 +1,34 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Db } from '@/db';
+import {
+  broadcastRecipients,
+  broadcasts,
+  messageTemplates,
+  whatsappConfig,
+} from '@/db/schema';
+
+vi.mock('drizzle-orm', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('drizzle-orm')>();
+  return {
+    ...actual,
+    eq: (col: { name?: string }, val: unknown) => ({ __op: 'eq', col: col?.name ?? String(col), val }),
+    inArray: (col: { name?: string }, vals: unknown[]) => ({
+      __op: 'inArray',
+      col: col?.name ?? String(col),
+      vals,
+    }),
+    isNull: (col: { name?: string }) => ({ __op: 'isNull', col: col?.name ?? String(col) }),
+    lt: (col: { name?: string }, val: unknown) => ({ __op: 'lt', col: col?.name ?? String(col), val }),
+    and: (...args: unknown[]) => ({ __op: 'and', args }),
+    or: (...args: unknown[]) => ({ __op: 'or', args }),
+    asc: (col: { name?: string }) => ({ __op: 'asc', col: col?.name ?? String(col) }),
+  };
+});
+
+vi.mock('@/db/serializers', () => ({
+  serializeWhatsappConfig: (r: unknown) => r,
+  serializeTemplate: (r: unknown) => r,
+}));
 
 import { BroadcastError } from './broadcast-core';
 import {
@@ -14,62 +43,60 @@ vi.mock('@/lib/whatsapp/encryption', () => ({
   decrypt: (v: string) => `decrypted:${v}`,
 }));
 
-// ============================================================
-// Claim / release — the mutex that stops a double-send.
-// ============================================================
-
 interface ClaimCall {
   update: Record<string, unknown>;
   filters: Record<string, unknown>;
-  or?: string;
+  conds: unknown;
 }
 
-function claimDb(returnedRows: unknown[], calls: ClaimCall[]): SupabaseClient {
+function extractEqs(cond: unknown, out: Record<string, unknown> = {}): Record<string, unknown> {
+  if (!cond || typeof cond !== 'object') return out;
+  const c = cond as { __op?: string; col?: string; val?: unknown; args?: unknown[] };
+  if (c.__op === 'eq' && c.col) out[c.col] = c.val;
+  if (c.__op === 'and' && Array.isArray(c.args)) {
+    for (const arg of c.args) extractEqs(arg, out);
+  }
+  return out;
+}
+
+function claimDb(returnedRows: unknown[], calls: ClaimCall[]): Db {
   return {
-    from() {
-      const call: ClaimCall = { update: {}, filters: {} };
-      const b: Record<string, unknown> = {
-        update: (row: Record<string, unknown>) => {
-          call.update = row;
+    update: () => ({
+      set: (row: Record<string, unknown>) => ({
+        where: (cond: unknown) => {
+          const call: ClaimCall = {
+            update: row,
+            filters: extractEqs(cond),
+            conds: cond,
+          };
           calls.push(call);
-          return b;
+          return {
+            returning: async () => returnedRows,
+            then: (resolve: (v: unknown[]) => unknown) => Promise.resolve([]).then(resolve),
+          };
         },
-        eq: (col: string, val: unknown) => {
-          call.filters[col] = val;
-          return b;
-        },
-        or: (expr: string) => {
-          call.or = expr;
-          return b;
-        },
-        select: async () => ({ data: returnedRows, error: null }),
-        then: (resolve: (r: { error: null }) => unknown) =>
-          resolve({ error: null }),
-      };
-      return b;
-    },
-  } as unknown as SupabaseClient;
+      }),
+    }),
+  } as unknown as Db;
 }
 
 describe('claimBroadcastDelivery', () => {
   it('claims when the conditional UPDATE matched a row', async () => {
     const calls: ClaimCall[] = [];
+    const now = new Date('2026-08-11T12:00:00Z');
     const ok = await claimBroadcastDelivery(
       claimDb([{ id: 'bc-1' }], calls),
       'acct-1',
       'bc-1',
-      new Date('2026-08-11T12:00:00Z'),
+      now,
     );
 
     expect(ok).toBe(true);
     expect(calls[0].filters).toEqual({ id: 'bc-1', account_id: 'acct-1' });
-    expect(calls[0].update.delivery_locked_at).toBe(
-      '2026-08-11T12:00:00.000Z',
-    );
+    expect(calls[0].update.deliveryLockedAt).toEqual(now);
   });
 
   it('refuses when another pass already holds the lock', async () => {
-    // The UPDATE's WHERE didn't match — someone else got there first.
     const ok = await claimBroadcastDelivery(
       claimDb([], []),
       'acct-1',
@@ -86,11 +113,12 @@ describe('claimBroadcastDelivery', () => {
       'bc-1',
       new Date('2026-08-11T12:00:00Z'),
     );
-    // 30 minutes before "now" — a pass whose process died is recoverable
-    // without touching the database by hand.
-    expect(calls[0].or).toBe(
-      'and(or(delivery_locked_at.is.null,delivery_locked_at.lt.2026-08-11T11:30:00.000Z),or(delivery_lease_until.is.null,delivery_lease_until.lt.2026-08-11T12:00:00.000Z))',
-    );
+    // 30 minutes before "now" — a pass whose process died is recoverable.
+    const serialized = JSON.stringify(calls[0].conds);
+    expect(serialized).toContain('"col":"delivery_locked_at"');
+    expect(serialized).toContain('2026-08-11T11:30:00.000Z');
+    expect(serialized).toContain('"col":"delivery_lease_until"');
+    expect(serialized).toContain('2026-08-11T12:00:00.000Z');
   });
 
   it('waits out a live wizard send and revokes its lease when taking over', async () => {
@@ -101,8 +129,8 @@ describe('claimBroadcastDelivery', () => {
       'bc-1',
       new Date('2026-08-11T12:00:00Z'),
     );
-    expect(calls[0].or).toContain('delivery_lease_until.lt.2026-08-11T12:00:00.000Z');
-    expect(calls[0].update.delivery_lease_until).toBeNull();
+    expect(JSON.stringify(calls[0].conds)).toContain('2026-08-11T12:00:00.000Z');
+    expect(calls[0].update.deliveryLeaseUntil).toBeNull();
   });
 
   it('is scoped to the account, so another tenant cannot claim it', async () => {
@@ -116,18 +144,14 @@ describe('releaseBroadcastDelivery', () => {
   it('clears the lock', async () => {
     const calls: ClaimCall[] = [];
     await releaseBroadcastDelivery(claimDb([], calls), 'bc-1');
-    expect(calls[0].update).toEqual({ delivery_locked_at: null });
+    expect(calls[0].update).toEqual({ deliveryLockedAt: null });
     expect(calls[0].filters).toEqual({ id: 'bc-1' });
   });
 });
 
-// ============================================================
-// Planning — which recipients a pass picks up, and with what params.
-// ============================================================
-
 interface PlanFixture {
   broadcast?: Record<string, unknown> | null;
-  recipients?: Record<string, unknown>[];
+  recipients?: { id: string; templateParams: unknown; contactPhone: string | null }[];
   recipientCount?: number;
   config?: Record<string, unknown> | null;
   configs?: Record<string, unknown>[];
@@ -142,69 +166,98 @@ interface PlanWrites {
   ranges?: [number, number][];
 }
 
-function planDb(fx: PlanFixture, writes: PlanWrites = {}): SupabaseClient {
+function findInArray(cond: unknown, colName: string): unknown[] | undefined {
+  if (!cond || typeof cond !== 'object') return undefined;
+  const c = cond as { __op?: string; col?: string; vals?: unknown[]; args?: unknown[] };
+  if (c.__op === 'inArray' && c.col === colName) return c.vals;
+  if (c.__op === 'and' && Array.isArray(c.args)) {
+    for (const arg of c.args) {
+      const found = findInArray(arg, colName);
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
+}
+
+function planDb(fx: PlanFixture, writes: PlanWrites = {}): Db {
   return {
-    from(table: string) {
-      let range: [number, number] | null = null;
-      const b: Record<string, unknown> = {
-        select: () => b,
-        eq: () => b,
-        order: () => b,
-        range: (from: number, to: number) => {
-          range = [from, to];
-          writes.ranges = [...(writes.ranges ?? []), range];
-          return b;
-        },
-        in: (col: string, vals: unknown) => {
-          if (col === 'status') writes.statusFilter = vals;
-          if (col === 'id') {
-            writes.failedIds = vals;
-            writes.failedIdBatches = [...(writes.failedIdBatches ?? []), vals];
+    select: (fields?: Record<string, unknown>) => ({
+      from: (table: unknown) => {
+        if (table === broadcasts) {
+          return {
+            where: () => ({
+              limit: async () =>
+                fx.broadcast ? [fx.broadcast] : [],
+            }),
+          };
+        }
+        if (table === broadcastRecipients) {
+          const all = fx.recipients ?? [];
+          if (fields && 'value' in fields) {
+            return {
+              where: async (cond: unknown) => {
+                const statusVals = findInArray(cond, 'status');
+                if (statusVals) writes.statusFilter = statusVals;
+                return [{ value: fx.recipientCount ?? all.length }];
+              },
+            };
           }
-          return b;
-        },
-        update: (row: Record<string, unknown>) => {
+          return {
+            leftJoin: () => ({
+              where: (cond: unknown) => {
+                const statusVals = findInArray(cond, 'status');
+                if (statusVals) writes.statusFilter = statusVals;
+                return {
+                  orderBy: () => ({
+                    limit: (lim: number) => ({
+                      offset: async (off: number) => {
+                        writes.ranges = [...(writes.ranges ?? []), [off, off + lim - 1]];
+                        return all.slice(off, off + lim);
+                      },
+                    }),
+                  }),
+                };
+              },
+            }),
+          };
+        }
+        if (table === whatsappConfig) {
+          const list = fx.configs ?? (fx.config ? [fx.config] : []);
+          return {
+            where: async () => list,
+          };
+        }
+        if (table === messageTemplates) {
+          return {
+            where: async () => fx.templates ?? [],
+          };
+        }
+        return {
+          where: async () => [],
+        };
+      },
+    }),
+    update: () => ({
+      set: (row: Record<string, unknown>) => ({
+        where: async (cond: unknown) => {
           writes.failedUpdate = row;
-          return b;
+          const ids = findInArray(cond, 'id');
+          if (ids) {
+            writes.failedIds = ids;
+            writes.failedIdBatches = [...(writes.failedIdBatches ?? []), ids];
+          }
+          return [];
         },
-        maybeSingle: async () => ({
-          data: fx.broadcast === undefined ? null : fx.broadcast,
-          error: null,
-        }),
-        single: async () => ({
-          data: fx.config === undefined ? null : fx.config,
-          error: null,
-        }),
-        then: (
-          resolve: (r: { data: unknown[]; count?: number; error: null }) => unknown,
-        ) => {
-          if (table === 'whatsapp_config') {
-            const list = fx.configs ?? (fx.config ? [fx.config] : []);
-            return resolve({ data: list, error: null });
-          }
-          if (table === 'broadcast_recipients') {
-            const all = fx.recipients ?? [];
-            return resolve({
-              data: range ? all.slice(range[0], range[1] + 1) : all,
-              count: fx.recipientCount ?? all.length,
-              error: null,
-            });
-          }
-          if (table === 'message_templates') {
-            return resolve({ data: fx.templates ?? [], error: null });
-          }
-          return resolve({ data: [], error: null });
-        },
-      };
-      return b;
-    },
-  } as unknown as SupabaseClient;
+      }),
+    }),
+  } as unknown as Db;
 }
 
 const BROADCAST = {
   id: 'bc-1',
-  template_name: 'order_update',
-  template_language: 'en_US',
+  templateName: 'order_update',
+  templateLanguage: 'en_US',
+  whatsappConfigId: null,
 };
 
 const CONFIG = { id: 'cfg-1', phone_number_id: 'pn-1', waba_id: 'waba-1', access_token: 'tok', is_default: true };
@@ -216,8 +269,8 @@ function recipient(
 ) {
   return {
     id,
-    template_params: params,
-    contact: phone ? { phone } : null,
+    templateParams: params,
+    contactPhone: phone,
   };
 }
 
@@ -456,7 +509,7 @@ describe('planBroadcastResume', () => {
     expect(writes.failedIds).toEqual(['bad1', 'bad2']);
   });
 
-  it('stamps many unsendable rows in URL-sized batches', async () => {
+  it('stamps many unsendable rows in bounded batches', async () => {
     const writes: PlanWrites = {};
     const rows = [
       recipient('ok', '+15551234567'),
@@ -470,7 +523,7 @@ describe('planBroadcastResume', () => {
     );
     expect(unsendable).toBe(250);
     const batches = (writes.failedIdBatches ?? []) as string[][];
-    expect(batches.map((b) => b.length)).toEqual([100, 100, 50]);
+    expect(batches.map((b) => b.length)).toEqual([200, 50]);
     expect(batches.flat()).toHaveLength(250);
   });
 
@@ -499,7 +552,7 @@ describe('planBroadcastResume', () => {
   it('resolves the template row for header + button components', async () => {
     const { plan } = await planBroadcastResume(
       planDb({
-        broadcast: { ...BROADCAST, template_language: 'en_US' },
+        broadcast: { ...BROADCAST, templateLanguage: 'en_US' },
         config: CONFIG,
         recipients: [recipient('r1', '+15551234567')],
         templates: [
@@ -520,10 +573,10 @@ describe('planBroadcastResume', () => {
     expect(plan.templateRow?.language).toBe('en');
   });
 
-  it('uses the broadcast whatsapp_config_id instead of the workspace default when resuming', async () => {
+  it('uses the broadcast whatsappConfigId instead of the workspace default when resuming', async () => {
     const { plan } = await planBroadcastResume(
       planDb({
-        broadcast: { ...BROADCAST, whatsapp_config_id: 'cfg-2' },
+        broadcast: { ...BROADCAST, whatsappConfigId: 'cfg-2' },
         configs: [
           { id: 'cfg-1', phone_number_id: 'pn-1', waba_id: 'waba-1', access_token: 'tok-1', is_default: true },
           { id: 'cfg-2', phone_number_id: 'pn-2', waba_id: 'waba-2', access_token: 'tok-2', is_default: false },

@@ -1,5 +1,21 @@
 import { describe, it, expect, vi } from 'vitest';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Db } from '@/db';
+
+vi.mock('drizzle-orm', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('drizzle-orm')>();
+  return {
+    ...actual,
+    eq: (col: { name?: string }, val: unknown) => ({ __op: 'eq', col: col?.name ?? String(col), val }),
+    inArray: (col: { name?: string }, vals: unknown[]) => ({
+      __op: 'inArray',
+      col: col?.name ?? String(col),
+      vals,
+    }),
+    and: (...args: unknown[]) => ({ __op: 'and', args }),
+    desc: (col: { name?: string }) => ({ __op: 'desc', col: col?.name ?? String(col) }),
+  };
+});
+
 import {
   BROADCAST_REPLY_WINDOW_MS,
   applyBroadcastRecipientStatus,
@@ -14,54 +30,83 @@ interface FakeRow {
   whatsapp_message_id?: string;
 }
 
+type Cond =
+  | { __op: 'eq'; col: string; val: unknown }
+  | { __op: 'inArray'; col: string; vals: unknown[] }
+  | { __op: 'and'; args: Cond[] };
+
+function flattenConds(cond: Cond | undefined): Record<string, unknown> {
+  if (!cond) return {};
+  if (cond.__op === 'and') {
+    return Object.assign({}, ...cond.args.map(flattenConds));
+  }
+  if (cond.__op === 'eq') return { [cond.col]: cond.val };
+  if (cond.__op === 'inArray') return { [`${cond.col}__in`]: cond.vals };
+  return {};
+}
+
 function makeDb(rows: FakeRow[], options: { failUpdate?: boolean } = {}) {
   const updates: { filters: Record<string, unknown>; allowed: string[]; patch: Record<string, unknown> }[] = [];
   const latestQuery: Record<string, unknown> = {};
+
   const db = {
-    from(table: string) {
-      expect(table).toBe('broadcast_recipients');
+    select: (columns: Record<string, unknown>) => {
+      latestQuery.columns = columns;
       return {
-        select: (columns: string) => {
-          latestQuery.columns = columns;
-          const chain = {
-            eq: (column: string, value: unknown) => {
-              latestQuery[column] = value;
-              return chain;
+        from: () => ({
+          innerJoin: () => ({
+            where: (cond: Cond) => {
+              const flat = flattenConds(cond);
+              Object.assign(latestQuery, flat);
+              return {
+                orderBy: (ord: { col: string; __op: string }) => {
+                  latestQuery.order = [ord.col, ord.__op !== 'desc'];
+                  return {
+                    limit: (n: number) =>
+                      Promise.resolve(
+                        rows.slice(0, n).map((r) => ({
+                          id: r.id,
+                          status: r.status,
+                          sentAt: r.sent_at ? new Date(r.sent_at) : null,
+                        })),
+                      ),
+                  };
+                },
+              };
             },
-            order: (column: string, opts: { ascending: boolean }) => {
-              latestQuery.order = [column, opts.ascending];
-              return chain;
-            },
-            limit: (n: number) =>
-              Promise.resolve({ data: rows.slice(0, n), error: null }),
-          };
-          return chain;
-        },
-        update: (patch: Record<string, unknown>) => ({
-          eq: (column: string, value: unknown) => ({
-            in: (_status: string, allowed: string[]) => ({
-              select: () => {
-                updates.push({ filters: { [column]: value }, allowed, patch });
-                if (options.failUpdate) {
-                  return Promise.resolve({ data: null, error: { message: 'boom' } });
-                }
-                const matched = rows.filter(
-                  (r) =>
-                    (column === 'id' ? r.id : r.whatsapp_message_id) === value &&
-                    allowed.includes(r.status)
-                );
-                for (const r of matched) r.status = String(patch.status);
-                return Promise.resolve({
-                  data: matched.map((r) => ({ id: r.id })),
-                  error: null,
-                });
-              },
-            }),
           }),
         }),
       };
     },
-  } as unknown as SupabaseClient;
+    update: () => ({
+      set: (patch: Record<string, unknown>) => ({
+        where: (cond: Cond) => ({
+          returning: () => {
+            const flat = flattenConds(cond);
+            const allowed = (flat['status__in'] as string[]) ?? [];
+            const idFilter = flat['id'];
+            const wamidFilter = flat['whatsapp_message_id'];
+            const filters: Record<string, unknown> = idFilter
+              ? { id: idFilter }
+              : { whatsapp_message_id: wamidFilter };
+            updates.push({ filters, allowed, patch });
+
+            if (options.failUpdate) {
+              return Promise.reject(new Error('boom'));
+            }
+            const matched = rows.filter(
+              (r) =>
+                (idFilter ? r.id === idFilter : r.whatsapp_message_id === wamidFilter) &&
+                allowed.includes(r.status),
+            );
+            for (const r of matched) r.status = String(patch.status);
+            return Promise.resolve(matched.map((r) => ({ id: r.id })));
+          },
+        }),
+      }),
+    }),
+  } as unknown as Db;
+
   return { db, updates, latestQuery };
 }
 
@@ -83,7 +128,10 @@ describe('applyBroadcastRecipientStatus', () => {
     await expect(applyBroadcastRecipientStatus(db, event('read'))).resolves.toBe('updated');
     expect(updates[0].filters).toEqual({ whatsapp_message_id: 'wamid.1' });
     expect(updates[0].allowed).toEqual(['pending', 'sent', 'delivered']);
-    expect(updates[0].patch).toEqual({ status: 'read', read_at: '2026-10-16T11:00:00.000Z' });
+    expect(updates[0].patch).toEqual({
+      status: 'read',
+      readAt: new Date('2026-10-16T11:00:00.000Z'),
+    });
   });
 
   it('is a no-op when a concurrent webhook already advanced the row', async () => {
@@ -104,7 +152,7 @@ describe('applyBroadcastRecipientStatus', () => {
       })
     ).resolves.toBe('skipped');
     expect(updates[0].allowed).toEqual(['pending', 'sent']);
-    expect(updates[0].patch.error_message).toBe('[131049] Blocked: ecosystem');
+    expect(updates[0].patch.errorMessage).toBe('[131049] Blocked: ecosystem');
     expect(rows[0].status).toBe('delivered');
   });
 
@@ -147,7 +195,7 @@ describe('flagBroadcastReply', () => {
     await expect(flagBroadcastReply(db, 'acc-1', 'contact-1', NOW)).resolves.toBe('updated');
     expect(latestQuery).toMatchObject({
       contact_id: 'contact-1',
-      'broadcasts.account_id': 'acc-1',
+      account_id: 'acc-1',
       order: ['created_at', false],
     });
   });
@@ -175,6 +223,6 @@ describe('flagBroadcastReply', () => {
     await flagBroadcastReply(db, 'acc-1', 'contact-1', NOW);
     expect(updates[0].filters).toEqual({ id: 'r1' });
     expect(updates[0].allowed).not.toContain('replied');
-    expect(updates[0].patch).toEqual({ status: 'replied', replied_at: NOW.toISOString() });
+    expect(updates[0].patch).toEqual({ status: 'replied', repliedAt: NOW });
   });
 });

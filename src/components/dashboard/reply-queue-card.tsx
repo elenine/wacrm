@@ -1,8 +1,8 @@
 'use client'
 
-import Link from 'next/link'
+import { Link } from '@tanstack/react-router'
 import { CheckCircle2 } from 'lucide-react'
-import { useTranslations } from 'next-intl'
+import { useTranslations } from "use-intl"
 
 import { buttonVariants } from '@/components/ui/button'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -45,7 +45,7 @@ export function ReplyQueueCard({ data, now }: { data: DashboardOverview | null; 
         <CardTitle>{t('title')}</CardTitle>
         <CardDescription>{t('description')}</CardDescription>
         <CardAction>
-          <Link href="/inbox?filter=waiting" className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
+          <Link to="/inbox" search={{ filter: 'waiting' } as never} className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
             {t('openInbox')}
           </Link>
         </CardAction>
@@ -69,7 +69,8 @@ export function ReplyQueueCard({ data, now }: { data: DashboardOverview | null; 
               return (
                 <li key={q.conversationId}>
                   <Link
-                    href={`/inbox?c=${q.conversationId}`}
+                    to="/inbox"
+                    search={{ c: q.conversationId } as never}
                     className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 rounded-lg px-2 py-2 hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                   >
                     <Avatar>

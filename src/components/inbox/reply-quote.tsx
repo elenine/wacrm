@@ -3,7 +3,7 @@
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Message } from "@/types";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 
 interface ReplyQuoteProps {
   /** Sender label of the quoted message: "You" for our own messages,

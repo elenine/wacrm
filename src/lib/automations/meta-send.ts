@@ -1,104 +1,82 @@
-import { sendTextMessage, sendTemplateMessage } from '@/lib/whatsapp/meta-api'
-import type { InteractiveMessagePayload } from '@/lib/whatsapp/interactive'
+import { and, eq } from "drizzle-orm";
+import { getDb, type Db } from "@/db";
+import { messageTemplates, whatsappConfig } from "@/db/schema";
+import { serializeTemplate, serializeWhatsappConfig } from "@/db/serializers";
+import { sendTextMessage, sendTemplateMessage } from "@/lib/whatsapp/meta-api";
+import type { InteractiveMessagePayload } from "@/lib/whatsapp/interactive";
 import {
   engineSendInteractiveButtons,
   engineSendInteractiveList,
-} from '@/lib/flows/meta-send'
-import { decrypt } from '@/lib/whatsapp/encryption'
-import { resolveWhatsAppConfig } from '@/lib/whatsapp/config-lookup'
+  loadSendContext,
+  persistBotMessageAndUpdateConversation,
+  sendWithPhoneVariants,
+} from "@/lib/flows/meta-send";
+import { decrypt } from "@/lib/whatsapp/encryption";
+import { sortWhatsAppConfigs } from "@/lib/whatsapp/config-lookup";
+import { isMessageTemplate } from "@/lib/whatsapp/template-row-guard";
 import {
-  phoneVariants,
-  isRecipientNotAllowedError,
-} from '@/lib/whatsapp/phone-utils'
-import { resolveContactSendTarget } from '@/lib/whatsapp/wa-identity'
-import { assertConversationInAccount } from '@/lib/whatsapp/conversation-scope'
-import {
-  resolveTemplateRow,
   templateContentText,
   templateHeaderMediaUrl,
-} from '@/lib/whatsapp/template-body'
-import { supabaseAdmin } from './admin-client'
-import { getT } from '@/lib/i18n/translate'
+} from "@/lib/whatsapp/template-body";
+import { getT } from "@/lib/i18n/translate";
+import type { MessageTemplate } from "@/types";
 
-const t = getT('LibErrors')
-
-// ------------------------------------------------------------
-// Automation-side Meta sender.
-//
-// Mirrors the logic in src/app/api/whatsapp/send/route.ts but uses
-// the service-role client (engine has no cookies) and accepts the
-// user / conversation / contact identifiers the engine already has
-// on hand. Kept here (rather than refactoring the user-facing send
-// route) to avoid risk to the working manual-send path — they can
-// converge in a later refactor.
-// ------------------------------------------------------------
+const t = getT("LibErrors");
 
 interface SendTextArgs {
-  /** Account-level tenancy key. Drives contact + whatsapp_config
-   *  lookups so an automation authored by user A still sends through
-   *  the WhatsApp number user B saved on the same account. */
-  accountId: string
-  /** Original author of the automation/flow — used for INSERT audit
-   *  columns (messages.sender_id-ish) and for resolving the agent's
-   *  identity in logs. Not consulted for tenancy. */
-  userId: string
-  conversationId: string
-  contactId: string
-  text: string
+  accountId: string;
+  userId: string;
+  conversationId: string;
+  contactId: string;
+  text: string;
+  db?: Db;
 }
 
 interface SendTemplateArgs {
-  accountId: string
-  userId: string
-  conversationId: string
-  contactId: string
-  templateName: string
-  language?: string
-  params?: string[]
+  accountId: string;
+  userId: string;
+  conversationId: string;
+  contactId: string;
+  templateName: string;
+  language?: string;
+  params?: string[];
+  db?: Db;
 }
 
-export async function engineSendText(args: SendTextArgs): Promise<{ whatsapp_message_id: string }> {
-  return sendViaMeta({ ...args, kind: 'text' })
+export async function engineSendText(
+  args: SendTextArgs,
+): Promise<{ whatsapp_message_id: string }> {
+  return sendViaMeta({ ...args, kind: "text" });
 }
 
 export async function engineSendTemplate(
   args: SendTemplateArgs,
 ): Promise<{ whatsapp_message_id: string }> {
-  return sendViaMeta({ ...args, kind: 'template' })
+  return sendViaMeta({ ...args, kind: "template" });
 }
 
 interface SendInteractiveArgs {
-  accountId: string
-  userId: string
-  conversationId: string
-  contactId: string
-  payload: InteractiveMessagePayload
+  accountId: string;
+  userId: string;
+  conversationId: string;
+  contactId: string;
+  payload: InteractiveMessagePayload;
+  db?: Db;
 }
 
-/**
- * Send an interactive (reply-buttons or list) message from the
- * automation engine.
- *
- * Delegates to the Flows interactive senders
- * (`engineSendInteractiveButtons` / `engineSendInteractiveList`), which
- * already own the account-scoped lookup, phone-variant retry, and the
- * `messages` insert with `interactive_payload` + `sender_type='bot'`.
- * Both engines want identical behaviour here, so there's one
- * implementation rather than a second hand-rolled copy that could drift.
- */
 export async function engineSendInteractive(
   args: SendInteractiveArgs,
 ): Promise<{ whatsapp_message_id: string }> {
-  const { payload, accountId, userId, conversationId, contactId } = args
-  const common = { accountId, userId, conversationId, contactId }
-  if (payload.kind === 'buttons') {
+  const { payload, accountId, userId, conversationId, contactId, db } = args;
+  const common = { accountId, userId, conversationId, contactId, db };
+  if (payload.kind === "buttons") {
     return engineSendInteractiveButtons({
       ...common,
       bodyText: payload.body,
       headerText: payload.header,
       footerText: payload.footer,
       buttons: payload.buttons,
-    })
+    });
   }
   return engineSendInteractiveList({
     ...common,
@@ -107,160 +85,152 @@ export async function engineSendInteractive(
     headerText: payload.header,
     footerText: payload.footer,
     sections: payload.sections,
-  })
+  });
 }
 
 type SendInput =
-  | (SendTextArgs & { kind: 'text' })
-  | (SendTemplateArgs & { kind: 'template' })
+  | (SendTextArgs & { kind: "text" })
+  | (SendTemplateArgs & { kind: "template" });
 
-async function sendViaMeta(input: SendInput): Promise<{ whatsapp_message_id: string }> {
-  const db = supabaseAdmin()
+function baseLanguage(language: string): string {
+  return language.toLowerCase().split(/[_-]/)[0];
+}
 
-  // Scope the contact + config lookups by account_id, not user_id.
-  // The engine uses the service-role client (bypassing RLS); without
-  // this filter, an authenticated user could fire their own
-  // automations against another tenant's contact UUID and send via
-  // their own WhatsApp config to that contact's phone. The 017
-  // migration moved both tables to account-scoped tenancy, so the
-  // check is the same defense-in-depth as before, just keyed on the
-  // new tenancy column.
-  const { data: contact, error: contactErr } = await db
-    .from('contacts')
-    .select('id, phone, wa_user_id')
-    .eq('id', input.contactId)
-    .eq('account_id', input.accountId)
-    .maybeSingle()
-  if (contactErr || !contact) {
-    throw new Error(t('send.contactNotFound'))
+async function resolveTemplateRowDb(
+  db: Db,
+  accountId: string,
+  templateName: string,
+  requestedLanguage?: string | null,
+  wabaId?: string | null,
+): Promise<MessageTemplate | null> {
+  const rows = await db
+    .select()
+    .from(messageTemplates)
+    .where(
+      and(
+        eq(messageTemplates.accountId, accountId),
+        eq(messageTemplates.name, templateName),
+      ),
+    );
+
+  const serialized = rows
+    .map(serializeTemplate)
+    .sort((a, b) => (a.language ?? "").localeCompare(b.language ?? ""));
+
+  const filtered = wabaId
+    ? (() => {
+        const exactWaba = serialized.filter((r) => r.waba_id === wabaId);
+        return exactWaba.length > 0
+          ? exactWaba
+          : serialized.filter((r) => !r.waba_id);
+      })()
+    : serialized;
+
+  if (filtered.length === 0) return null;
+
+  const chosen = requestedLanguage
+    ? filtered.find(
+        (r) => r.language?.toLowerCase() === requestedLanguage.toLowerCase(),
+      ) ??
+      filtered.find(
+        (r) =>
+          r.language &&
+          baseLanguage(r.language) === baseLanguage(requestedLanguage),
+      )
+    : filtered.find((r) => r.language === "en_US") ??
+      filtered.find((r) => r.language === "en") ??
+      filtered[0];
+
+  if (!chosen || !isMessageTemplate(chosen)) return null;
+  return chosen;
+}
+
+async function sendViaMeta(
+  input: SendInput,
+): Promise<{ whatsapp_message_id: string }> {
+  const db = input.db ?? getDb();
+
+  const { contact, conv, sendTarget } = await loadSendContext(
+    db,
+    input.accountId,
+    input.contactId,
+    input.conversationId,
+  );
+
+  const configRows = await db
+    .select()
+    .from(whatsappConfig)
+    .where(eq(whatsappConfig.accountId, input.accountId));
+  const sorted = sortWhatsAppConfigs(configRows.map(serializeWhatsappConfig));
+  const config = conv.whatsappConfigId
+    ? (sorted.find((c) => c.id === conv.whatsappConfigId) ?? sorted[0])
+    : sorted[0];
+
+  if (!config) {
+    throw new Error(t("send.notConfigured"));
   }
 
-  // Same for the conversation the message lands in — see
-  // conversation-scope.ts (GHSA-m4fx-g6pr-hrw8).
-  const conv = await assertConversationInAccount(db, input.conversationId, input.accountId)
+  const accessToken = decrypt(config.access_token);
 
-  // Phone number, or the business-scoped user ID when Meta has never
-  // given us a number for this customer (issue #519).
-  const sendTarget = resolveContactSendTarget(contact)
-  if (!sendTarget) {
-    throw new Error(
-      t('send.noWhatsAppAddress', { phone: contact.phone || t('send.none') })
-    )
-  }
-  const sanitized = sendTarget.target
-
-  const { config, error: configErr } = await resolveWhatsAppConfig(db, input.accountId, {
-    configId: conv.whatsapp_config_id,
-  })
-  if (configErr || !config) {
-    throw new Error(t('send.notConfigured'))
-  }
-
-  const accessToken = decrypt(config.access_token)
-
-  // Local template row. A missing row is fine: the send still goes
-  // out, we just can't reconstruct the text the customer saw.
   const templateRow =
-    input.kind === 'template'
-      ? (
-          await resolveTemplateRow(
-            db,
-            input.accountId,
-            input.templateName,
-            input.language,
-            config.waba_id ?? null,
-          )
-        ).row
-      : null
+    input.kind === "template"
+      ? await resolveTemplateRowDb(
+          db,
+          input.accountId,
+          input.templateName,
+          input.language,
+          config.waba_id ?? null,
+        )
+      : null;
 
-  const attempt = async (phone: string): Promise<string> => {
-    if (input.kind === 'template') {
-      const r = await sendTemplateMessage({
+  const { waMessageId } = await sendWithPhoneVariants({
+    db,
+    contactId: contact.id,
+    sendTarget,
+    attempt: async (phone) => {
+      if (input.kind === "template") {
+        const r = await sendTemplateMessage({
+          phoneNumberId: config.phone_number_id,
+          accessToken,
+          to: phone,
+          templateName: input.templateName,
+          language: input.language,
+          template: templateRow ?? undefined,
+          params: input.params,
+        });
+        return r.messageId;
+      }
+      const r = await sendTextMessage({
         phoneNumberId: config.phone_number_id,
         accessToken,
         to: phone,
-        templateName: input.templateName,
-        language: input.language,
-        template: templateRow ?? undefined,
-        params: input.params,
-      })
-      return r.messageId
-    }
-    const r = await sendTextMessage({
-      phoneNumberId: config.phone_number_id,
-      accessToken,
-      to: phone,
-      text: input.text,
-    })
-    return r.messageId
-  }
+        text: input.text,
+      });
+      return r.messageId;
+    },
+  });
 
-  // Same phone-variant retry as /api/whatsapp/send — Meta sandbox and
-  // numbers registered with/without a trunk 0 both require this to
-  // reliably land a message.
-  const variants = sendTarget.isPhone ? phoneVariants(sanitized) : [sanitized]
-  let workingPhone = sanitized
-  let waMessageId = ''
-  let lastError: unknown = null
-  for (const v of variants) {
-    try {
-      waMessageId = await attempt(v)
-      workingPhone = v
-      lastError = null
-      break
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      if (!isRecipientNotAllowedError(msg)) throw err
-      lastError = err
-    }
-  }
-  if (lastError) throw lastError
-
-  if (sendTarget.isPhone && workingPhone !== sanitized) {
-    await db.from('contacts').update({ phone: workingPhone }).eq('id', contact.id)
-  }
-
-  // Persist the sent message so it appears in the inbox with a real
-  // Meta message id. sender_type='bot' distinguishes automation sends
-  // from manual agent sends.
-  const content_type = input.kind === 'template' ? 'template' : 'text'
-  // Templates persist the substituted body, same as the manual and
-  // public-API send paths. This was unconditionally null, so every
-  // automation template send rendered as an empty bubble (issue #483).
-  const content_text =
-    input.kind === 'text'
+  const contentType = input.kind === "template" ? "template" : "text";
+  const contentText =
+    input.kind === "text"
       ? input.text
-      : templateContentText(templateRow, input.params ?? [])
-  const template_name = input.kind === 'template' ? input.templateName : null
+      : templateContentText(templateRow, input.params ?? []);
+  const templateName = input.kind === "template" ? input.templateName : null;
 
-  const { error: msgErr } = await db.from('messages').insert({
-    conversation_id: input.conversationId,
-    sender_type: 'bot',
-    content_type,
-    content_text,
-    media_url: templateHeaderMediaUrl(templateRow),
-    template_name,
-    message_id: waMessageId,
-    status: 'sent',
-  })
-  if (msgErr) {
-    // Meta already has the message; record the DB error but don't pretend
-    // the send failed. The engine wraps this in a log line.
-    throw new Error(t('send.dbInsertFailed', { message: msgErr.message }))
-  }
+  await persistBotMessageAndUpdateConversation({
+    db,
+    accountId: input.accountId,
+    conversationId: input.conversationId,
+    contentType,
+    contentText,
+    previewText:
+      input.kind === "template"
+        ? (contentText ?? `[template:${input.templateName}]`)
+        : input.text,
+    mediaUrl: templateHeaderMediaUrl(templateRow),
+    templateName,
+    waMessageId,
+  });
 
-  await db
-    .from('conversations')
-    .update({
-      last_message_text:
-        input.kind === 'template'
-          ? (content_text ?? `[template:${input.templateName}]`)
-          : input.text,
-      last_message_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', input.conversationId)
-    .eq('account_id', input.accountId)
-
-  return { whatsapp_message_id: waMessageId }
+  return { whatsapp_message_id: waMessageId };
 }

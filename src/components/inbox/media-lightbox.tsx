@@ -14,7 +14,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
-import { useLocale, useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "use-intl";
 import { getDateLocale } from "@/i18n/date-locale";
 import { cn } from "@/lib/utils";
 import {
@@ -258,7 +258,6 @@ function LightboxImage({
     // overflow). Auto margins on a block child collapse to 0 once it's
     // wider, so the whole image stays scrollable.
     <div className={cn("w-full", MEDIA_MAX_HEIGHT, zoomed && "overflow-auto")}>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={src}
         alt={item.caption || t("imageAlt")}

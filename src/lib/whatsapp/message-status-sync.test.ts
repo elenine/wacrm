@@ -1,5 +1,30 @@
-import { describe, expect, it } from 'vitest'
-import type { SupabaseClient } from '@supabase/supabase-js'
+import { describe, expect, it, vi } from 'vitest'
+import type { Db } from '@/db'
+import { pendingMessageStatuses } from '@/db/schema'
+
+vi.mock('drizzle-orm', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('drizzle-orm')>()
+  return {
+    ...actual,
+    eq: (col: { name?: string }, val: unknown) => ({ __op: 'eq', col: col?.name ?? String(col), val }),
+    inArray: (col: { name?: string }, vals: unknown[]) => ({
+      __op: 'inArray',
+      col: col?.name ?? String(col),
+      vals,
+    }),
+    lt: (col: { name?: string }, val: unknown) => ({ __op: 'lt', col: col?.name ?? String(col), val }),
+    and: (...args: unknown[]) => ({ __op: 'and', args }),
+  }
+})
+
+vi.mock('@/lib/realtime/publish', () => ({
+  publishRealtimeEvent: vi.fn(),
+}))
+
+vi.mock('@/db/serializers', () => ({
+  serializeMessage: (row: unknown) => row,
+}))
+
 import {
   applyMessageStatus,
   applyPendingMessageStatuses,
@@ -7,62 +32,119 @@ import {
 } from './message-status-sync'
 
 type Row = Record<string, unknown>
+type Cond =
+  | { __op: 'eq'; col: string; val: unknown }
+  | { __op: 'inArray'; col: string; vals: unknown[] }
+  | { __op: 'lt'; col: string; val: unknown }
+  | { __op: 'and'; args: Cond[] }
 
-function fakeDb(tables: Record<string, Row[]>) {
-  const columnOf = (column: string) =>
-    column === 'conversations.account_id' ? 'account_id' : column
+const SNAKE_TO_CAMEL: Record<string, string> = {
+  account_id: 'accountId',
+  conversation_id: 'conversationId',
+  message_id: 'messageId',
+  error_code: 'errorCode',
+  error_title: 'errorTitle',
+  error_details: 'errorDetails',
+  status_at: 'statusAt',
+  created_at: 'createdAt',
+}
 
-  function query(table: string) {
-    const filters: ((row: Row) => boolean)[] = []
-    let action: { kind: 'select' | 'update' | 'delete'; patch?: Row } = { kind: 'select' }
-    const rows = () => (tables[table] ??= [])
-    const matching = () => rows().filter((row) => filters.every((f) => f(row)))
+function readCol(row: Row, col: string): unknown {
+  if (col in row) return row[col]
+  const camel = SNAKE_TO_CAMEL[col]
+  return camel ? row[camel] : undefined
+}
 
-    const builder = {
-      select() {
-        return builder
-      },
-      update(patch: Row) {
-        action = { kind: 'update', patch }
-        return builder
-      },
-      delete() {
-        action = { kind: 'delete' }
-        return builder
-      },
-      upsert(row: Row, options: { onConflict: string }) {
-        const keys = options.onConflict.split(',')
-        const exists = rows().some((r) => keys.every((k) => r[k] === row[k]))
-        if (!exists) rows().push({ created_at: new Date().toISOString(), ...row })
-        return Promise.resolve({ error: null })
-      },
-      eq(column: string, value: unknown) {
-        filters.push((row) => row[columnOf(column)] === value)
-        return builder
-      },
-      neq(column: string, value: unknown) {
-        filters.push((row) => row[columnOf(column)] !== value)
-        return builder
-      },
-      in(column: string, values: unknown[]) {
-        filters.push((row) => values.includes(row[columnOf(column)]))
-        return builder
-      },
-      lt(column: string, value: string) {
-        filters.push((row) => String(row[column]) < value)
-        return builder
-      },
-      then(resolve: (result: { data: Row[]; error: null }) => unknown) {
-        const hit = matching()
-        if (action.kind === 'update') hit.forEach((row) => Object.assign(row, action.patch))
-        if (action.kind === 'delete') tables[table] = rows().filter((row) => !hit.includes(row))
-        return Promise.resolve({ data: hit.map((row) => ({ ...row })), error: null }).then(resolve)
-      },
-    }
-    return builder
+function matchCond(row: Row, cond?: Cond): boolean {
+  if (!cond) return true
+  if (cond.__op === 'and') return cond.args.every((c) => matchCond(row, c))
+  const v = readCol(row, cond.col)
+  if (cond.__op === 'eq') return v === cond.val
+  if (cond.__op === 'inArray') return cond.vals.includes(v)
+  if (cond.__op === 'lt') {
+    const rowTime = v instanceof Date ? v.getTime() : Date.parse(String(v))
+    const cmpTime = cond.val instanceof Date ? cond.val.getTime() : Date.parse(String(cond.val))
+    return rowTime < cmpTime
   }
+  return true
+}
 
-  return { from: query } as unknown as SupabaseClient
+function tableNameOf(table: unknown): 'messages' | 'pending_message_statuses' {
+  return table === pendingMessageStatuses ? 'pending_message_statuses' : 'messages'
+}
+
+function fakeDb(tables: Record<string, Row[]>): Db {
+  const rows = (name: string) => (tables[name] ??= [])
+
+  return {
+    select: () => ({
+      from: (table: unknown) => {
+        const name = tableNameOf(table)
+        const execWhere = (cond: Cond) => {
+          const matched = rows(name).filter((r) => matchCond(r, cond))
+          if (name === 'messages') {
+            return Promise.resolve(
+              matched.map((r) => ({
+                id: r.id,
+                conversation_id: readCol(r, 'conversation_id'),
+                status: r.status,
+              })),
+            )
+          }
+          return Promise.resolve(matched.map((r) => ({ ...r })))
+        }
+        return {
+          innerJoin: () => ({ where: execWhere }),
+          where: execWhere,
+        }
+      },
+    }),
+    update: (table: unknown) => {
+      const name = tableNameOf(table)
+      return {
+        set: (patch: Row) => ({
+          where: (cond: Cond) => ({
+            returning: () => {
+              const matched = rows(name).filter((r) => matchCond(r, cond))
+              matched.forEach((r) => Object.assign(r, patch))
+              return Promise.resolve(
+                matched.map((r) => ({
+                  ...r,
+                  conversationId: readCol(r, 'conversation_id'),
+                })),
+              )
+            },
+          }),
+        }),
+      }
+    },
+    insert: (table: unknown) => {
+      const name = tableNameOf(table)
+      return {
+        values: (val: Row) => ({
+          onConflictDoNothing: () => {
+            const exists = rows(name).some(
+              (r) =>
+                r.accountId === val.accountId &&
+                r.wamid === val.wamid &&
+                r.status === val.status,
+            )
+            if (!exists) rows(name).push({ createdAt: new Date(), ...val })
+            return Promise.resolve([])
+          },
+        }),
+      }
+    },
+    delete: (table: unknown) => {
+      const name = tableNameOf(table)
+      return {
+        where: (cond: Cond) => {
+          tables[name] = rows(name).filter((r) => !matchCond(r, cond))
+          return Promise.resolve([])
+        },
+      }
+    },
+  } as unknown as Db
 }
 
 const status = (overrides: Partial<IncomingMessageStatus> = {}): IncomingMessageStatus => ({
@@ -88,7 +170,7 @@ describe('applyMessageStatus', () => {
   it('advances the row and reports it', async () => {
     const tables = { messages: [message()] }
     const advanced = await applyMessageStatus(fakeDb(tables), 'acc-1', status())
-    expect(advanced).toEqual([{ id: 'm1', conversation_id: 'c1', account_id: 'acc-1', message_id: 'wamid.1', status: 'delivered' }])
+    expect(advanced).toEqual([{ id: 'm1', conversation_id: 'c1' }])
     expect(tables.messages[0].status).toBe('delivered')
   })
 
@@ -107,7 +189,7 @@ describe('applyMessageStatus', () => {
       status({ status: 'failed', failure: { code: 131049, title: 'x', details: null } }),
     )
     expect(tables.messages[0].status).toBe('read')
-    expect(tables.messages[0]).not.toHaveProperty('error_code')
+    expect(tables.messages[0]).not.toHaveProperty('errorCode')
   })
 
   it('stores the failure reason alongside a valid failed status', async () => {
@@ -119,9 +201,9 @@ describe('applyMessageStatus', () => {
     )
     expect(tables.messages[0]).toMatchObject({
       status: 'failed',
-      error_code: 131049,
-      error_title: 'Blocked',
-      error_details: 'd',
+      errorCode: 131049,
+      errorTitle: 'Blocked',
+      errorDetails: 'd',
     })
   })
 
@@ -139,7 +221,7 @@ describe('applyMessageStatus', () => {
     const advanced = await applyMessageStatus(fakeDb(tables), 'acc-1', status({ status: 'failed' }))
     expect(advanced).toEqual([])
     expect(tables.pending_message_statuses).toEqual([
-      expect.objectContaining({ account_id: 'acc-1', wamid: 'wamid.1', status: 'failed' }),
+      expect.objectContaining({ accountId: 'acc-1', wamid: 'wamid.1', status: 'failed' }),
     ])
   })
 
@@ -147,7 +229,7 @@ describe('applyMessageStatus', () => {
     const tables: Record<string, Row[]> = {
       messages: [],
       pending_message_statuses: [
-        { account_id: 'acc-1', wamid: 'wamid.old', status: 'sent', created_at: '2000-01-01T00:00:00.000Z' },
+        { accountId: 'acc-1', wamid: 'wamid.old', status: 'sent', createdAt: new Date('2000-01-01T00:00:00.000Z') },
       ],
     }
     await applyMessageStatus(fakeDb(tables), 'acc-1', status())
@@ -166,11 +248,11 @@ describe('applyPendingMessageStatuses', () => {
     const tables: Record<string, Row[]> = {
       messages: [message()],
       pending_message_statuses: [
-        { account_id: 'acc-1', wamid: 'wamid.1', status: 'failed', error_code: 131026, error_title: 'Undeliverable', error_details: null },
+        { accountId: 'acc-1', wamid: 'wamid.1', status: 'failed', errorCode: 131026, errorTitle: 'Undeliverable', errorDetails: null },
       ],
     }
     await applyPendingMessageStatuses(fakeDb(tables), 'acc-1', 'wamid.1')
-    expect(tables.messages[0]).toMatchObject({ status: 'failed', error_code: 131026 })
+    expect(tables.messages[0]).toMatchObject({ status: 'failed', errorCode: 131026 })
     expect(tables.pending_message_statuses).toEqual([])
   })
 
@@ -178,8 +260,8 @@ describe('applyPendingMessageStatuses', () => {
     const tables: Record<string, Row[]> = {
       messages: [message()],
       pending_message_statuses: [
-        { account_id: 'acc-1', wamid: 'wamid.1', status: 'read', error_code: null },
-        { account_id: 'acc-1', wamid: 'wamid.1', status: 'delivered', error_code: null },
+        { accountId: 'acc-1', wamid: 'wamid.1', status: 'read', errorCode: null, errorTitle: null, errorDetails: null },
+        { accountId: 'acc-1', wamid: 'wamid.1', status: 'delivered', errorCode: null, errorTitle: null, errorDetails: null },
       ],
     }
     await applyPendingMessageStatuses(fakeDb(tables), 'acc-1', 'wamid.1')
@@ -189,7 +271,7 @@ describe('applyPendingMessageStatuses', () => {
   it('leaves another account’s parked status alone', async () => {
     const tables: Record<string, Row[]> = {
       messages: [message()],
-      pending_message_statuses: [{ account_id: 'acc-2', wamid: 'wamid.1', status: 'read', error_code: null }],
+      pending_message_statuses: [{ accountId: 'acc-2', wamid: 'wamid.1', status: 'read', errorCode: null, errorTitle: null, errorDetails: null }],
     }
     await applyPendingMessageStatuses(fakeDb(tables), 'acc-1', 'wamid.1')
     expect(tables.messages[0].status).toBe('sent')

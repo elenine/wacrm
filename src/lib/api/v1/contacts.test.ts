@@ -1,16 +1,15 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import type { SQL } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
+import type { Db } from "@/db";
+import { contactTags, tags } from "@/db/schema";
 
-// Mock the two collaborators `setContactTags` writes through so the
-// tests can assert exactly which joins it adds and removes.
-const resolveImportTagIds = vi.fn();
-vi.mock('@/lib/contacts/resolve-import-tags', () => ({
-  resolveImportTagIds: (...args: unknown[]) => resolveImportTagIds(...args),
-}));
-const addContactTagAndDispatch = vi.fn();
-vi.mock('@/lib/contacts/tag-events', () => ({
-  addContactTagAndDispatch: (...args: unknown[]) =>
-    addContactTagAndDispatch(...args),
+const pgDialect = new PgDialect();
+
+const runAutomationsForTrigger = vi.fn();
+vi.mock("@/lib/automations/engine", () => ({
+  runAutomationsForTrigger: (...args: unknown[]) =>
+    runAutomationsForTrigger(...args),
 }));
 
 import {
@@ -20,196 +19,196 @@ import {
   addContactTags,
   ContactError,
   contactSearchFilter,
-} from './contacts';
+} from "./contacts";
 
-describe('serializeContact', () => {
-  it('flattens contact_tags(tags(*)) onto a tags array and nulls missing fields', () => {
+describe("serializeContact", () => {
+  it("flattens contact_tags(tags(*)) onto a tags array and nulls missing fields", () => {
     const row = {
-      id: 'c1',
-      phone: '+14155550123',
-      name: 'Jane',
+      id: "c1",
+      phone: "+14155550123",
+      name: "Jane",
       email: null,
-      company: 'Acme',
+      company: "Acme",
       avatar_url: null,
-      created_at: '2026-01-01T00:00:00Z',
-      updated_at: '2026-01-02T00:00:00Z',
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-02T00:00:00Z",
       contact_tags: [
-        { tags: { id: 't1', name: 'vip', color: '#fff' } },
-        { tags: null }, // orphaned join — dropped
+        { tags: { id: "t1", name: "vip", color: "#fff" } },
+        { tags: null },
       ],
     };
     expect(serializeContact(row)).toEqual({
-      id: 'c1',
-      phone: '+14155550123',
-      name: 'Jane',
+      id: "c1",
+      phone: "+14155550123",
+      name: "Jane",
       email: null,
-      company: 'Acme',
+      company: "Acme",
       avatar_url: null,
-      tags: [{ id: 't1', name: 'vip', color: '#fff' }],
-      created_at: '2026-01-01T00:00:00Z',
-      updated_at: '2026-01-02T00:00:00Z',
+      tags: [{ id: "t1", name: "vip", color: "#fff" }],
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-02T00:00:00Z",
     });
   });
 
-  it('tolerates a row with no contact_tags key', () => {
+  it("tolerates a row with no contact_tags key", () => {
     const row = {
-      id: 'c2',
-      phone: '+1',
+      id: "c2",
+      phone: "+1",
       name: null,
       email: null,
       company: null,
       avatar_url: null,
-      created_at: 'a',
-      updated_at: 'b',
+      created_at: "a",
+      updated_at: "b",
     };
     expect(serializeContact(row).tags).toEqual([]);
   });
 });
 
-describe('findOrCreateContact', () => {
-  const noopDb = {} as SupabaseClient;
+describe("findOrCreateContact", () => {
+  const noopDb = {} as Db;
 
-  it('rejects a non-E.164 phone with a 400 ContactError', async () => {
+  it("rejects a non-E.164 phone with a 400 ContactError", async () => {
     await expect(
-      findOrCreateContact(noopDb, 'acc', 'user', { phone: 'not-a-number' })
+      findOrCreateContact(noopDb, "acc", "user", { phone: "not-a-number" }),
     ).rejects.toMatchObject({ status: 400 });
     await expect(
-      findOrCreateContact(noopDb, 'acc', 'user', { phone: 'not-a-number' })
+      findOrCreateContact(noopDb, "acc", "user", { phone: "not-a-number" }),
     ).rejects.toBeInstanceOf(ContactError);
   });
 
-  it('rejects a number without a leading + before any DB call (#586)', async () => {
-    // "4155551212" is a US national number to the integrator but Meta
-    // would deliver it to +41 (Switzerland); persisting it would repeat
-    // that on every later send. Digits with a country code but no `+`
-    // are refused too — the API can't tell the two apart.
-    for (const phone of ['4155551212', '14155551212', '+1234567']) {
+  it("rejects a number without a leading + before any DB call (#586)", async () => {
+    for (const phone of ["4155551212", "14155551212", "+1234567"]) {
       await expect(
-        findOrCreateContact(noopDb, 'acc', 'user', { phone })
+        findOrCreateContact(noopDb, "acc", "user", { phone }),
       ).rejects.toMatchObject({ status: 400 });
     }
   });
 });
 
-describe('setContactTags', () => {
-  /**
-   * Fake just enough of the Supabase query builder for the two
-   * `contact_tags` calls `setContactTags` makes: the current-joins read
-   * and the diff delete. Records which tag ids were removed.
-   */
+describe("setContactTags", () => {
   function fakeContactTagsDb(currentTagIds: string[]) {
+    const added: string[] = [];
     const removed: string[] = [];
-    const builder = {
+    const accountTags = [
+      { id: "tag-a", name: "a" },
+      { id: "tag-b", name: "b" },
+      { id: "tag-c", name: "c" },
+    ];
+
+    const db = {
       select: () => ({
-        eq: async () => ({
-          data: currentTagIds.map((tag_id) => ({ tag_id })),
-          error: null,
-        }),
-      }),
-      delete: () => ({
-        eq: () => ({
-          in: async (_col: string, ids: string[]) => {
-            removed.push(...ids);
-            return { error: null };
+        from: (table: unknown) => ({
+          where: (cond: unknown) => {
+            if (table === tags) {
+              return {
+                orderBy: async () => accountTags,
+              };
+            }
+            if (table === contactTags) {
+              return Promise.resolve(
+                currentTagIds.map((tagId) => ({ tagId })),
+              );
+            }
+            void cond;
+            return Promise.resolve([]);
           },
         }),
       }),
-    };
-    const db = {
-      from: (table: string) => {
-        expect(table).toBe('contact_tags');
-        return builder;
-      },
-    } as unknown as SupabaseClient;
-    return { db, removed };
+      delete: () => ({
+        where: async (cond: unknown) => {
+          const { params } = pgDialect.sqlToQuery(cond as SQL);
+          for (const v of params) {
+            if (typeof v === "string" && v.startsWith("tag-")) {
+              removed.push(v);
+            }
+          }
+        },
+      }),
+      insert: () => ({
+        values: (val: { tagId: string }) => ({
+          onConflictDoNothing: () => ({
+            returning: async () => {
+              added.push(val.tagId);
+              return [{ id: `join-${val.tagId}` }];
+            },
+          }),
+        }),
+      }),
+    } as unknown as Db;
+
+    return { db, added, removed };
   }
 
-  const allAccountTags = new Map([
-    ['a', 'tag-a'],
-    ['b', 'tag-b'],
-    ['c', 'tag-c'],
-  ]);
-
   beforeEach(() => {
-    resolveImportTagIds.mockReset();
-    addContactTagAndDispatch.mockReset();
-    resolveImportTagIds.mockResolvedValue({
-      tagIdByKey: allAccountTags,
-      skippedNames: [],
-    });
-    addContactTagAndDispatch.mockResolvedValue({
-      added: true,
-      dispatched: false,
-    });
+    runAutomationsForTrigger.mockReset();
+    runAutomationsForTrigger.mockResolvedValue(undefined);
   });
 
-  it('only attaches the requested tags and removes unrelated ones (#560)', async () => {
-    // Contact currently has c; account also has a and b; request is ["a"].
-    const { db, removed } = fakeContactTagsDb(['tag-c']);
+  it("only attaches the requested tags and removes unrelated ones (#560)", async () => {
+    const { db, added, removed } = fakeContactTagsDb(["tag-c"]);
 
-    await setContactTags(db, 'acc', 'user', 'c1', ['a']);
+    await setContactTags(db, "acc", "user", "c1", ["a"]);
 
-    const added = addContactTagAndDispatch.mock.calls.map(
-      ([input]) => (input as { tagId: string }).tagId
-    );
-    expect(added).toEqual(['tag-a']);
-    expect(removed).toEqual(['tag-c']);
+    expect(added).toEqual(["tag-a"]);
+    expect(removed).toEqual(["tag-c"]);
+    expect(runAutomationsForTrigger).toHaveBeenCalledTimes(1);
   });
 
-  it('normalizes requested names like resolveImportTagIds (trim, case, empty, dupes)', async () => {
-    const { db, removed } = fakeContactTagsDb([]);
+  it("normalizes requested names (trim, case, empty, dupes)", async () => {
+    const { db, added, removed } = fakeContactTagsDb([]);
 
-    await setContactTags(db, 'acc', 'user', 'c1', [' A ', 'a', 'B', '', '  ']);
+    await setContactTags(db, "acc", "user", "c1", [
+      " A ",
+      "a",
+      "B",
+      "",
+      "  ",
+    ]);
 
-    const added = addContactTagAndDispatch.mock.calls.map(
-      ([input]) => (input as { tagId: string }).tagId
-    );
-    expect(added.sort()).toEqual(['tag-a', 'tag-b']);
+    expect(added.sort()).toEqual(["tag-a", "tag-b"]);
     expect(removed).toEqual([]);
   });
 
-  it('addContactTags attaches only missing requested tags and removes nothing', async () => {
-    const { db, removed } = fakeContactTagsDb(['tag-a', 'tag-c']);
+  it("addContactTags attaches only missing requested tags and removes nothing", async () => {
+    const { db, added, removed } = fakeContactTagsDb(["tag-a", "tag-c"]);
 
-    await addContactTags(db, 'acc', 'user', 'c1', ['a', 'b']);
+    await addContactTags(db, "acc", "user", "c1", ["a", "b"]);
 
-    const added = addContactTagAndDispatch.mock.calls.map(
-      ([input]) => (input as { tagId: string }).tagId
-    );
-    expect(added).toEqual(['tag-b']);
+    expect(added).toEqual(["tag-b"]);
     expect(removed).toEqual([]);
   });
 
-  it('clears every tag when passed an empty list', async () => {
-    const { db, removed } = fakeContactTagsDb(['tag-a', 'tag-c']);
+  it("clears every tag when passed an empty list", async () => {
+    const { db, added, removed } = fakeContactTagsDb(["tag-a", "tag-c"]);
 
-    await setContactTags(db, 'acc', 'user', 'c1', []);
+    await setContactTags(db, "acc", "user", "c1", []);
 
-    expect(addContactTagAndDispatch).not.toHaveBeenCalled();
-    expect(removed.sort()).toEqual(['tag-a', 'tag-c']);
+    expect(added).toEqual([]);
+    expect(removed.sort()).toEqual(["tag-a", "tag-c"]);
   });
 });
 
-describe('contactSearchFilter', () => {
-  it('searches the phone column by digits only so a +E.164 query matches', () => {
-    expect(contactSearchFilter('+1 (415) 555-1234')).toBe(
-      'name.ilike.*+1 415 555-1234*,phone.ilike.*14155551234*'
+describe("contactSearchFilter", () => {
+  it("searches the phone column by digits only so a +E.164 query matches", () => {
+    expect(contactSearchFilter("+1 (415) 555-1234")).toBe(
+      "name.ilike.*+1 415 555-1234*,phone.ilike.*14155551234*",
     );
   });
 
-  it('skips the phone condition when the search has no digits', () => {
-    expect(contactSearchFilter('Jane')).toBe('name.ilike.*Jane*');
+  it("skips the phone condition when the search has no digits", () => {
+    expect(contactSearchFilter("Jane")).toBe("name.ilike.*Jane*");
   });
 
-  it('returns null for a search that sanitizes to nothing', () => {
-    expect(contactSearchFilter('  ,()*%  ')).toBeNull();
+  it("returns null for a search that sanitizes to nothing", () => {
+    expect(contactSearchFilter("  ,()*%  ")).toBeNull();
   });
 
-  it('strips PostgREST delimiters and ilike wildcards from the term', () => {
-    expect(contactSearchFilter('a,b)c(d*e%f')).toBe('name.ilike.*abcdef*');
+  it("strips PostgREST delimiters and ilike wildcards from the term", () => {
+    expect(contactSearchFilter("a,b)c(d*e%f")).toBe("name.ilike.*abcdef*");
   });
 
-  it('escapes the single-character ilike wildcard', () => {
-    expect(contactSearchFilter('jane_doe')).toBe('name.ilike.*jane\\_doe*');
+  it("escapes the single-character ilike wildcard", () => {
+    expect(contactSearchFilter("jane_doe")).toBe("name.ilike.*jane\\_doe*");
   });
 });

@@ -416,7 +416,7 @@ export async function sendTextMessage(
   if (!response.ok) {
     await throwMetaError(response, `Meta API error: ${response.status}`)
   }
-  const data = await response.json()
+  const data = (await response.json()) as { messages: Array<{ id: string }> }
   return { messageId: data.messages[0].id }
 }
 
@@ -481,7 +481,7 @@ export async function sendMediaMessage(
   if (!response.ok) {
     await throwMetaError(response, `Meta API error: ${response.status}`)
   }
-  const data = await response.json()
+  const data = (await response.json()) as { messages: Array<{ id: string }> }
   return { messageId: data.messages[0].id }
 }
 
@@ -598,7 +598,7 @@ export async function sendTemplateMessage(
   if (!response.ok) {
     await throwMetaError(response, `Meta API error: ${response.status}`)
   }
-  const data = await response.json()
+  const data = (await response.json()) as { messages: Array<{ id: string }> }
   return { messageId: data.messages[0].id }
 }
 
@@ -726,7 +726,11 @@ export async function submitMessageTemplate(
   if (!response.ok) {
     await throwMetaError(response, `Meta API error: ${response.status}`)
   }
-  const data = await response.json()
+  const data = (await response.json()) as {
+    id?: string | number
+    status?: string
+    category?: string
+  }
   if (!data?.id) {
     throw new Error('Meta accepted the template but returned no id.')
   }
@@ -778,7 +782,9 @@ export async function editMessageTemplate(
   if (!response.ok) {
     await throwMetaError(response, `Meta API error: ${response.status}`)
   }
-  const data = await response.json().catch(() => ({}))
+  const data = (await response.json().catch(() => ({}))) as {
+    success?: boolean
+  }
   return { success: data?.success !== false }
 }
 
@@ -857,7 +863,7 @@ export async function sendReactionMessage(
   if (!response.ok) {
     await throwMetaError(response, `Meta API error: ${response.status}`)
   }
-  const data = await response.json()
+  const data = (await response.json()) as { messages: Array<{ id: string }> }
   return { messageId: data.messages[0].id }
 }
 
@@ -1055,7 +1061,7 @@ export async function sendInteractiveButtons(
   if (!response.ok) {
     await throwMetaError(response, `Meta API error: ${response.status}`)
   }
-  const data = await response.json()
+  const data = (await response.json()) as { messages: Array<{ id: string }> }
   return { messageId: data.messages[0].id }
 }
 
@@ -1186,7 +1192,7 @@ export async function sendInteractiveList(
   if (!response.ok) {
     await throwMetaError(response, `Meta API error: ${response.status}`)
   }
-  const data = await response.json()
+  const data = (await response.json()) as { messages: Array<{ id: string }> }
   return { messageId: data.messages[0].id }
 }
 
@@ -1244,7 +1250,11 @@ export async function getMediaUrl(
   if (!response.ok) {
     await throwMetaError(response, `Media fetch failed: ${response.status}`)
   }
-  const data = await response.json()
+  const data = (await response.json()) as {
+    url?: string
+    mime_type?: string
+    file_size?: number | string
+  }
   if (!data.url) throw new Error('Media URL not found in Meta response')
   // Meta documents file_size as a number but has been observed sending
   // it as a numeric string; Number() handles both and NaN-guards junk.

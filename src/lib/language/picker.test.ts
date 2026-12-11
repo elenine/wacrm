@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { getTableName } from 'drizzle-orm'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({
   engineSendInteractiveButtons: vi.fn(),
@@ -6,12 +7,11 @@ const h = vi.hoisted(() => ({
   dispatchInboundToAiReply: vi.fn(),
   state: {
     claimRows: [{ id: 'contact-1' }] as { id: string }[],
-    claimError: null as unknown,
     contactUpdates: [] as {
       payload: Record<string, unknown>
-      isNull: string[]
+      returned: boolean
     }[],
-    lastText: [] as { sender_type: string; content_text: string | null }[],
+    lastText: [] as { senderType: string; contentText: string | null }[],
   },
 }))
 
@@ -22,44 +22,48 @@ vi.mock('@/lib/flows/meta-send', () => ({
 vi.mock('@/lib/ai/auto-reply', () => ({
   dispatchInboundToAiReply: h.dispatchInboundToAiReply,
 }))
-vi.mock('@/lib/flows/admin-client', () => ({
-  supabaseAdmin: () => ({
-    from: (table: string) => {
-      if (table === 'messages') {
-        const chain = {
-          select: () => chain,
-          eq: () => chain,
-          order: () => chain,
-          limit: () => Promise.resolve({ data: h.state.lastText, error: null }),
-        }
-        return chain
-      }
-      // contacts
-      return {
-        update: (payload: Record<string, unknown>) => {
-          const record = { payload, isNull: [] as string[] }
-          h.state.contactUpdates.push(record)
-          const result = Promise.resolve({ error: null })
-          const chain = Object.assign(result, {
-            eq: () => chain,
-            is: (column: string) => {
-              record.isNull.push(column)
-              return chain
-            },
-            select: () =>
-              Promise.resolve({
-                data: h.state.claimRows,
-                error: h.state.claimError,
+vi.mock('@/db', () => ({
+  getDb: () => ({
+    select: () => ({
+      from: (table: unknown) => {
+        const name = getTableName(table as Parameters<typeof getTableName>[0])
+        if (name === 'messages') {
+          return {
+            where: () => ({
+              orderBy: () => ({
+                limit: async () => h.state.lastText,
               }),
-          })
-          return chain
+            }),
+          }
+        }
+        throw new Error(`Unexpected select table: ${name}`)
+      },
+    }),
+    update: (table: unknown) => {
+      const name = getTableName(table as Parameters<typeof getTableName>[0])
+      if (name !== 'contacts') {
+        throw new Error(`Unexpected update table: ${name}`)
+      }
+      return {
+        set: (payload: Record<string, unknown>) => {
+          const record = { payload, returned: false }
+          h.state.contactUpdates.push(record)
+          return {
+            where: () =>
+              Object.assign(Promise.resolve([]), {
+                returning: async () => {
+                  record.returned = true
+                  return h.state.claimRows
+                },
+              }),
+          }
         },
       }
     },
   }),
 }))
 
-import { applyLanguageChoice, maybeSendLanguagePicker } from './picker'
+const { applyLanguageChoice, maybeSendLanguagePicker } = await import('./picker')
 
 const BASE = {
   accountId: 'acct-1',
@@ -75,19 +79,17 @@ beforeEach(() => {
   h.engineSendText.mockReset().mockResolvedValue({ whatsapp_message_id: 'wamid.ack' })
   h.dispatchInboundToAiReply.mockReset().mockResolvedValue(true)
   h.state.claimRows = [{ id: 'contact-1' }]
-  h.state.claimError = null
   h.state.contactUpdates = []
   h.state.lastText = []
+  vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
 describe('maybeSendLanguagePicker', () => {
   it('claims the contact and sends the 3-button picker on first contact', async () => {
     const sent = await maybeSendLanguagePicker({ ...BASE, inboundText: 'hi, price?' })
     expect(sent).toBe(true)
-    expect(h.state.contactUpdates[0].isNull).toEqual([
-      'preferred_language',
-      'language_prompted_at',
-    ])
+    expect(h.state.contactUpdates[0].returned).toBe(true)
+    expect(h.state.contactUpdates[0].payload.languagePromptedAt).toBeInstanceOf(Date)
     const call = h.engineSendInteractiveButtons.mock.calls[0][0]
     expect(call.buttons.map((b: { id: string }) => b.id)).toEqual([
       'wacrm_lang:en',
@@ -116,7 +118,7 @@ describe('maybeSendLanguagePicker', () => {
     const sent = await maybeSendLanguagePicker({ ...BASE, inboundText: 'hello' })
     expect(sent).toBe(false)
     expect(h.state.contactUpdates.at(-1)?.payload).toEqual({
-      language_prompted_at: null,
+      languagePromptedAt: null,
     })
   })
 })
@@ -125,9 +127,9 @@ describe('applyLanguageChoice', () => {
   const ARGS = { ...BASE, language: 'si' as const, inboundMessageId: 'wamid.tap' }
 
   it('saves the language and lets the AI answer the held question', async () => {
-    h.state.lastText = [{ sender_type: 'customer', content_text: 'Do you deliver to Kandy?' }]
+    h.state.lastText = [{ senderType: 'customer', contentText: 'Do you deliver to Kandy?' }]
     await applyLanguageChoice(ARGS)
-    expect(h.state.contactUpdates[0].payload).toEqual({ preferred_language: 'si' })
+    expect(h.state.contactUpdates[0].payload).toEqual({ preferredLanguage: 'si' })
     expect(h.dispatchInboundToAiReply).toHaveBeenCalledWith(
       expect.objectContaining({ inboundMessageId: 'wamid.tap' }),
     )
@@ -135,7 +137,7 @@ describe('applyLanguageChoice', () => {
   })
 
   it('confirms in the chosen language when the AI does not reply', async () => {
-    h.state.lastText = [{ sender_type: 'customer', content_text: 'Do you deliver?' }]
+    h.state.lastText = [{ senderType: 'customer', contentText: 'Do you deliver?' }]
     h.dispatchInboundToAiReply.mockResolvedValue(false)
     await applyLanguageChoice(ARGS)
     expect(h.engineSendText).toHaveBeenCalledWith(
@@ -144,14 +146,14 @@ describe('applyLanguageChoice', () => {
   })
 
   it('skips the AI when there is no unanswered question', async () => {
-    h.state.lastText = [{ sender_type: 'bot', content_text: 'Hello!' }]
+    h.state.lastText = [{ senderType: 'bot', contentText: 'Hello!' }]
     await applyLanguageChoice({ ...ARGS, language: 'ta' })
     expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
     expect(h.engineSendText).toHaveBeenCalledOnce()
   })
 
   it('does not treat the "language" keyword as a question', async () => {
-    h.state.lastText = [{ sender_type: 'customer', content_text: 'language' }]
+    h.state.lastText = [{ senderType: 'customer', contentText: 'language' }]
     await applyLanguageChoice(ARGS)
     expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
   })

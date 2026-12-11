@@ -1,5 +1,6 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
-
+import { and, desc, eq, inArray } from 'drizzle-orm';
+import type { Db } from '@/db';
+import { broadcastRecipients, broadcasts } from '@/db/schema';
 import { allowedPredecessors, isRecipientStatus } from '@/lib/broadcast-status';
 
 export const BROADCAST_REPLY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -27,31 +28,39 @@ function failureMessage(failure: RecipientStatusFailure): string {
 }
 
 export async function applyBroadcastRecipientStatus(
-  db: SupabaseClient,
-  event: RecipientStatusEvent
+  db: Db,
+  event: RecipientStatusEvent,
 ): Promise<RecipientStatusOutcome> {
   if (!isRecipientStatus(event.status)) return 'skipped';
   const predecessors = allowedPredecessors(event.status);
   if (predecessors.length === 0) return 'skipped';
 
-  const update: Record<string, unknown> = { status: event.status };
-  if (event.status === 'sent') update.sent_at = event.occurredAt;
-  if (event.status === 'delivered') update.delivered_at = event.occurredAt;
-  if (event.status === 'read') update.read_at = event.occurredAt;
-  if (event.failure) update.error_message = failureMessage(event.failure);
+  const update: Partial<typeof broadcastRecipients.$inferInsert> = {
+    status: event.status,
+  };
+  const occurredDate = new Date(event.occurredAt);
+  if (event.status === 'sent') update.sentAt = occurredDate;
+  if (event.status === 'delivered') update.deliveredAt = occurredDate;
+  if (event.status === 'read') update.readAt = occurredDate;
+  if (event.failure) update.errorMessage = failureMessage(event.failure);
 
-  const { data, error } = await db
-    .from('broadcast_recipients')
-    .update(update)
-    .eq('whatsapp_message_id', event.whatsappMessageId)
-    .in('status', predecessors)
-    .select('id');
+  try {
+    const updated = await db
+      .update(broadcastRecipients)
+      .set(update)
+      .where(
+        and(
+          eq(broadcastRecipients.whatsappMessageId, event.whatsappMessageId),
+          inArray(broadcastRecipients.status, predecessors),
+        ),
+      )
+      .returning({ id: broadcastRecipients.id });
 
-  if (error) {
+    return updated.length > 0 ? 'updated' : 'skipped';
+  } catch (error) {
     console.error('Error updating broadcast recipient status:', error);
     return 'error';
   }
-  return data && data.length > 0 ? 'updated' : 'skipped';
 }
 
 interface LatestBroadcastRecipient {
@@ -62,7 +71,7 @@ interface LatestBroadcastRecipient {
 
 export function isReplyAttributable(
   recipient: LatestBroadcastRecipient,
-  now: Date
+  now: Date,
 ): boolean {
   if (!isRecipientStatus(recipient.status)) return false;
   if (!allowedPredecessors('replied').includes(recipient.status)) return false;
@@ -73,36 +82,59 @@ export function isReplyAttributable(
 }
 
 export async function flagBroadcastReply(
-  db: SupabaseClient,
+  db: Db,
   accountId: string,
   contactId: string,
-  now: Date = new Date()
+  now: Date = new Date(),
 ): Promise<RecipientStatusOutcome> {
-  const { data: rows, error } = await db
-    .from('broadcast_recipients')
-    .select('id, status, sent_at, broadcasts!inner(account_id)')
-    .eq('contact_id', contactId)
-    .eq('broadcasts.account_id', accountId)
-    .order('created_at', { ascending: false })
-    .limit(1);
-
-  if (error) {
+  let rows: { id: string; status: string; sentAt: Date | null }[];
+  try {
+    rows = await db
+      .select({
+        id: broadcastRecipients.id,
+        status: broadcastRecipients.status,
+        sentAt: broadcastRecipients.sentAt,
+      })
+      .from(broadcastRecipients)
+      .innerJoin(broadcasts, eq(broadcastRecipients.broadcastId, broadcasts.id))
+      .where(
+        and(
+          eq(broadcastRecipients.contactId, contactId),
+          eq(broadcasts.accountId, accountId),
+        ),
+      )
+      .orderBy(desc(broadcastRecipients.createdAt))
+      .limit(1);
+  } catch (error) {
     console.error('Error fetching latest broadcast recipient:', error);
     return 'error';
   }
-  const latest = (rows?.[0] ?? null) as LatestBroadcastRecipient | null;
-  if (!latest || !isReplyAttributable(latest, now)) return 'skipped';
 
-  const { data: updated, error: updateError } = await db
-    .from('broadcast_recipients')
-    .update({ status: 'replied', replied_at: now.toISOString() })
-    .eq('id', latest.id)
-    .in('status', allowedPredecessors('replied'))
-    .select('id');
+  const row = rows[0];
+  if (!row) return 'skipped';
 
-  if (updateError) {
+  const latest: LatestBroadcastRecipient = {
+    id: row.id,
+    status: row.status,
+    sent_at: row.sentAt?.toISOString() ?? null,
+  };
+  if (!isReplyAttributable(latest, now)) return 'skipped';
+
+  try {
+    const updated = await db
+      .update(broadcastRecipients)
+      .set({ status: 'replied', repliedAt: now })
+      .where(
+        and(
+          eq(broadcastRecipients.id, latest.id),
+          inArray(broadcastRecipients.status, allowedPredecessors('replied')),
+        ),
+      )
+      .returning({ id: broadcastRecipients.id });
+
+    return updated.length > 0 ? 'updated' : 'skipped';
+  } catch (updateError) {
     console.error('Error marking broadcast recipient replied:', updateError);
     return 'error';
   }
-  return updated && updated.length > 0 ? 'updated' : 'skipped';
 }

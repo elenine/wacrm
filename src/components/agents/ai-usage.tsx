@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { useLocale, useTranslations } from 'next-intl';
+import { useLocale, useTranslations } from "use-intl";
 import { BarChart3, Bot, PencilLine } from 'lucide-react';
 import { useAuth } from '@/hooks/use-auth';
 import { canEditSettings } from '@/lib/auth/roles';
@@ -75,7 +75,10 @@ export function AiUsageCard() {
       const res = await fetch(`/api/ai/usage?${params}`, {
         cache: 'no-store',
       });
-      const json = await res.json().catch(() => null);
+      const json = (await res.json().catch(() => null)) as
+        | (UsageResponse & { error?: string })
+        | { error?: string }
+        | null;
       if (!res.ok) {
         toast.error(json?.error ?? t('loadFailed'));
         setData(null);

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Loader2, MessageSquare, Pencil, Plus, Trash2, Zap } from "lucide-react";
 import { toast } from "sonner";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -54,7 +54,9 @@ export function QuickRepliesManager() {
     setLoading(true);
     try {
       const res = await fetch("/api/quick-replies", { cache: "no-store" });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as {
+        quick_replies?: QuickReply[];
+      };
       if (res.ok) setItems((data.quick_replies as QuickReply[]) ?? []);
     } finally {
       setLoading(false);
@@ -97,7 +99,7 @@ export function QuickRepliesManager() {
           body: JSON.stringify(payload),
         },
       );
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
         toast.error(data.error ?? t("saveError"));
         return;

@@ -83,7 +83,7 @@ export function shouldNotifyForMessage(
 
 /**
  * Human labels used in the notification body. Plain English defaults;
- * the hook overrides them with next-intl strings when a translator is
+ * the hook overrides them with use-intl strings when a translator is
  * available (notifications are not React-rendered, so the labels are
  * resolved by the caller and passed in).
  */

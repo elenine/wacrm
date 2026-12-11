@@ -1,9 +1,9 @@
 'use client'
 
-import Link from 'next/link'
+import { Link } from '@tanstack/react-router'
 import { useState, type ComponentType, type ReactNode } from 'react'
 import { AlertTriangle, ChevronRight, Clock, MessageSquare, UserPlus } from 'lucide-react'
-import { useTranslations } from 'next-intl'
+import { useTranslations } from "use-intl"
 
 import type { DashboardOverview } from '@/lib/dashboard/overview'
 import { minutesBetween } from '@/lib/dashboard/overview'
@@ -82,7 +82,7 @@ export function AttentionRow({
 
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      <Link href="/inbox?filter=waiting" className={TILE_CLASS}>
+      <Link to="/inbox" search={{ filter: 'waiting' } as never} className={TILE_CLASS}>
         <TileBody
           icon={MessageSquare}
           tone={a.waitingOverTarget > 0 ? 'critical' : a.waiting > 0 ? 'warning' : 'calm'}
@@ -95,7 +95,7 @@ export function AttentionRow({
           }
         />
       </Link>
-      <Link href="/inbox?filter=unassigned" className={TILE_CLASS}>
+      <Link to="/inbox" search={{ filter: 'unassigned' } as never} className={TILE_CLASS}>
         <TileBody
           icon={UserPlus}
           tone={a.unassigned > 0 ? 'warning' : 'calm'}
@@ -104,7 +104,7 @@ export function AttentionRow({
           meta={t('onlineNow', { count: onlineCount })}
         />
       </Link>
-      <Link href="/inbox?filter=expiring" className={TILE_CLASS}>
+      <Link to="/inbox" search={{ filter: 'expiring' } as never} className={TILE_CLASS}>
         <TileBody
           icon={Clock}
           tone={a.windowsClosing > 0 ? 'serious' : 'calm'}

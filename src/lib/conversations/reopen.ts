@@ -1,45 +1,43 @@
-import type { SupabaseClient } from '@supabase/supabase-js'
+import { and, eq } from 'drizzle-orm';
+import type { Db } from '@/db';
+import { conversations } from '@/db/schema';
+import { serializeConversation } from '@/db/serializers';
+import { publishRealtimeEvent } from '@/lib/realtime/publish';
 
 /**
  * Re-open a closed conversation because the customer wrote again
  * (issue #409).
- *
- * Inbound processing bumps `unread_count` but used to leave `status`
- * alone, so a thread an agent closed — or that a `close_conversation`
- * automation step closed — stayed `closed` while accumulating unread
- * customer messages. It read as resolved, and it dropped out of the
- * inbox's Open filter, so an agent working that filter never saw the
- * reply. (Automation dispatch is unaffected either way: it keys on
- * account + trigger + contact, never conversation status.)
- *
- * Lives here rather than inline in the webhook so it can be tested
- * without standing up the whole route, and so any future inbound path
- * gets the same behaviour for free.
  */
 export async function reopenClosedConversation(
-  db: SupabaseClient,
+  db: Db,
   conversation: { id: string; status?: string | null },
 ): Promise<boolean> {
-  // Nothing to do for open/pending threads, which is the common case —
-  // skipping the round trip keeps inbound processing as cheap as it was.
-  if (conversation.status !== 'closed') return false
+  if (conversation.status !== 'closed') return false;
 
-  const { error } = await db
-    .from('conversations')
-    .update({ status: 'open', updated_at: new Date().toISOString() })
-    .eq('id', conversation.id)
-    // Re-checked in SQL, not just in the `if` above: the caller's row was
-    // read earlier in the request, so two concurrent inbound deliveries
-    // both holding a stale `status: 'closed'` must not be able to write
-    // 'open' back over an agent who re-closed the thread in between.
-    .eq('status', 'closed')
+  try {
+    const updated = await db
+      .update(conversations)
+      .set({ status: 'open', updatedAt: new Date() })
+      .where(
+        and(
+          eq(conversations.id, conversation.id),
+          eq(conversations.status, 'closed'),
+        ),
+      )
+      .returning();
 
-  if (error) {
-    // Best-effort, same as the conversation update this follows: a failed
-    // re-open must not abort inbound processing (and make Meta redeliver).
-    console.error('Error re-opening conversation:', error)
-    return false
+    if (updated.length > 0) {
+      const row = updated[0];
+      publishRealtimeEvent(row.accountId, {
+        table: 'conversations',
+        eventType: 'UPDATE',
+        new: serializeConversation(row),
+        old: { id: row.id, status: 'closed' },
+      });
+    }
+    return true;
+  } catch (error) {
+    console.error('Error re-opening conversation:', error);
+    return false;
   }
-
-  return true
 }

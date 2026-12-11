@@ -1,8 +1,8 @@
 'use client'
 
-import Link from 'next/link'
+import { Link } from '@tanstack/react-router'
 import { Sparkles } from 'lucide-react'
-import { useFormatter, useTranslations } from 'next-intl'
+import { useFormatter, useTranslations } from "use-intl"
 
 import { buttonVariants } from '@/components/ui/button'
 import { Avatar, AvatarBadge, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -42,7 +42,7 @@ export function TeamCard({ data, now }: { data: DashboardOverview | null; now: n
         <CardTitle>{t('title')}</CardTitle>
         <CardDescription>{t('description')}</CardDescription>
         <CardAction>
-          <Link href="/settings?tab=members" className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
+          <Link to="/settings" search={{ tab: 'members' }} className={buttonVariants({ variant: 'ghost', size: 'sm' })}>
             {t('link')}
           </Link>
         </CardAction>

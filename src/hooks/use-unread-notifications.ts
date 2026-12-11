@@ -1,74 +1,57 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
-import {
-  notificationsAccountFilter,
-  unreadCountChange,
-} from "@/lib/notifications/unread-count";
+import { useRealtimeContext } from "@/hooks/use-realtime-provider";
+import { apiFetch } from "@/lib/api-client";
+import { unreadCountChange } from "@/lib/notifications/unread-count";
 import type { Notification } from "@/types";
 
-/**
- * Count of unread notifications for the current user. Used by the
- * sidebar to surface a badge on the Notifications nav entry.
- */
 export function useUnreadNotifications(): number {
   const { accountId } = useAuth();
+  const { subscribe } = useRealtimeContext();
   const [count, setCount] = useState(0);
 
   useEffect(() => {
     if (!accountId) return;
-    const supabase = createClient();
     let cancelled = false;
 
     const loadCount = async () => {
-      // head:true skips fetching rows — we only need the `count`
-      // supabase-js returns alongside the (empty) response body.
-      const { count: unreadCount, error } = await supabase
-        .from("notifications")
-        .select("*", { count: "exact", head: true })
-        .eq("account_id", accountId)
-        .is("read_at", null);
-      if (cancelled || error) return;
-      setCount(unreadCount ?? 0);
+      try {
+        const res = await apiFetch<{ count?: number }>(
+          "/api/notifications?countOnly=1",
+        );
+        if (!cancelled) {
+          setCount(res.count ?? 0);
+        }
+      } catch {
+        // Non-fatal badge fetch error.
+      }
     };
 
     void loadCount();
 
-    const channel = supabase
-      .channel(`notifications-unread-count:${accountId}`)
-      .on(
-        "postgres_changes",
+    const unsub = subscribe("notifications", (event) => {
+      const change = unreadCountChange(
         {
-          event: "*",
-          schema: "public",
-          table: "notifications",
-          filter: notificationsAccountFilter(accountId),
+          eventType: event.eventType,
+          new: event.new as Partial<Notification>,
+          old: event.old as Partial<Notification>,
         },
-        (payload) => {
-          const change = unreadCountChange(
-            {
-              eventType: payload.eventType,
-              new: payload.new as Partial<Notification>,
-              old: payload.old as Partial<Notification>,
-            },
-            accountId,
-          );
-          if (change.kind === "refetch") {
-            void loadCount();
-          } else if (change.delta !== 0) {
-            setCount((n) => Math.max(0, n + change.delta));
-          }
-        },
-      )
-      .subscribe();
+        accountId,
+      );
+      if (change.kind === "refetch") {
+        void loadCount();
+      } else if (change.delta !== 0) {
+        setCount((n) => Math.max(0, n + change.delta));
+      }
+    });
 
     return () => {
       cancelled = true;
-      supabase.removeChannel(channel);
+      unsub();
     };
-  }, [accountId]);
+  }, [accountId, subscribe]);
 
   return accountId ? count : 0;
 }

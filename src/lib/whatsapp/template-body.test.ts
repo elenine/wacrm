@@ -1,5 +1,18 @@
-import { describe, expect, it } from 'vitest';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { describe, expect, it, vi } from 'vitest';
+import type { Db } from '@/db';
+
+vi.mock('drizzle-orm', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('drizzle-orm')>();
+  return {
+    ...actual,
+    eq: (col: { name?: string }, val: unknown) => ({ __op: 'eq', col: col?.name ?? String(col), val }),
+    and: (...args: Array<{ col?: string; val?: unknown }>) => ({ __op: 'and', args }),
+  };
+});
+
+vi.mock('@/db/serializers', () => ({
+  serializeTemplate: (r: unknown) => r,
+}));
 
 import {
   renderTemplateBody,
@@ -24,24 +37,25 @@ function row(over: Partial<MessageTemplate>): MessageTemplate {
 }
 
 /**
- * Minimal `from().select().eq().eq()` thenable — the same surface
- * resolveTemplateRow uses. Records the filters so a test can assert
- * the lookup is account-scoped.
+ * Minimal Drizzle `select().from().where()` stub — records `eq` filters
+ * so a test can assert the lookup is account-scoped.
  */
 function dbReturning(
   rows: unknown[],
   filters: Record<string, unknown> = {}
-): SupabaseClient {
-  const builder = {
-    select: () => builder,
-    eq: (col: string, val: unknown) => {
-      filters[col] = val;
-      return builder;
-    },
-    then: (resolve: (r: { data: unknown[] }) => unknown) =>
-      resolve({ data: rows }),
-  };
-  return { from: () => builder } as unknown as SupabaseClient;
+): Db {
+  return {
+    select: () => ({
+      from: () => ({
+        where: (cond: { args?: Array<{ col?: string; val?: unknown }> }) => {
+          for (const arg of cond?.args ?? []) {
+            if (arg.col) filters[arg.col] = arg.val;
+          }
+          return Promise.resolve(rows);
+        },
+      }),
+    }),
+  } as unknown as Db;
 }
 
 describe('renderTemplateBody', () => {

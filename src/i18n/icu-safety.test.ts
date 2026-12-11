@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { createTranslator } from 'next-intl';
+import { createTranslator } from 'use-intl';
 
 // Some catalogue strings are deliberately not ICU messages: template
 // placeholders show the literal WhatsApp `{{1}}` syntax to the user, and

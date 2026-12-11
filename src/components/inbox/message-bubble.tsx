@@ -38,7 +38,7 @@ import {
   templateMessageView,
   type TemplateMessageHeader,
 } from "@/lib/whatsapp/template-message-view";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 
 interface MessageBubbleProps {
   message: Message;

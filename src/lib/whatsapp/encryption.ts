@@ -1,4 +1,5 @@
-import crypto from 'crypto'
+import crypto from 'node:crypto'
+import { getEnvValue } from '@/lib/env'
 
 /**
  * WhatsApp token encryption.
@@ -26,7 +27,14 @@ import crypto from 'crypto'
  *   `src/app/api/whatsapp/send/route.ts`.
  */
 
-const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY!
+function getEncryptionKeyHex(): string {
+  const key = getEnvValue('ENCRYPTION_KEY')
+  if (!key) {
+    throw new Error('Missing required environment variable: ENCRYPTION_KEY')
+  }
+  return key
+}
+
 // 12 bytes is the NIST-recommended IV length for GCM — keeps the
 // counter block well below 2^32 and matches the default web-crypto
 // behaviour, so any future port is straightforward.
@@ -38,7 +46,7 @@ export function encrypt(text: string): string {
   const iv = crypto.randomBytes(GCM_IV_LENGTH)
   const cipher = crypto.createCipheriv(
     'aes-256-gcm',
-    Buffer.from(ENCRYPTION_KEY, 'hex'),
+    Buffer.from(getEncryptionKeyHex(), 'hex'),
     iv,
   )
   let encrypted = cipher.update(text, 'utf8', 'hex')
@@ -67,7 +75,7 @@ export function decrypt(encryptedText: string): string {
     }
     const decipher = crypto.createDecipheriv(
       'aes-256-gcm',
-      Buffer.from(ENCRYPTION_KEY, 'hex'),
+      Buffer.from(getEncryptionKeyHex(), 'hex'),
       iv,
     )
     decipher.setAuthTag(authTag)
@@ -87,7 +95,7 @@ export function decrypt(encryptedText: string): string {
     }
     const decipher = crypto.createDecipheriv(
       'aes-256-cbc',
-      Buffer.from(ENCRYPTION_KEY, 'hex'),
+      Buffer.from(getEncryptionKeyHex(), 'hex'),
       iv,
     )
     let decrypted = decipher.update(ctHex, 'hex', 'utf8')

@@ -2,73 +2,119 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const migrationsDir = join(process.cwd(), "supabase", "migrations");
+const root = process.cwd();
+const initialSql = readFileSync(
+  join(root, "drizzle", "0000_initial_schema.sql"),
+  "utf8",
+);
+const invitationsTs = readFileSync(
+  join(root, "src", "db", "services", "invitations.ts"),
+  "utf8",
+);
+const accountMembersTs = readFileSync(
+  join(root, "src", "db", "services", "account-members.ts"),
+  "utf8",
+);
 
-const migrations = readdirSync(migrationsDir)
-  .filter((name) => name.endsWith(".sql"))
-  .sort()
-  .map((name) => ({ name, sql: readFileSync(join(migrationsDir, name), "utf8") }));
+const schemaDir = join(root, "src", "db", "schema");
+const schemaSources = readdirSync(schemaDir)
+  .filter((name) => name.endsWith(".ts") && name !== "index.ts")
+  .map((name) => readFileSync(join(schemaDir, name), "utf8"))
+  .join("\n");
 
 const tablesWithoutDomainData = new Set([
   "profiles",
   "account_invitations",
   "member_presence",
-  "pending_message_statuses",
 ]);
 
-function accountScopedTables(): Set<string> {
+function accountScopedSqlTables(): Set<string> {
   const tables = new Set<string>();
-  const accountForeignKey = /\baccount_id\s+uuid\b[^,;]*references\s+(?:public\.)?accounts\s*\(\s*id\s*\)/i;
-  const tableName = /(?:create\s+table(?:\s+if\s+not\s+exists)?|alter\s+table)\s+(?:public\.)?(\w+)/i;
-  for (const { sql } of migrations) {
-    for (const statement of sql.split(";")) {
-      if (!accountForeignKey.test(statement)) continue;
-      const match = statement.match(tableName);
-      if (match) tables.add(match[1].toLowerCase());
-    }
+  const fkPattern =
+    /ALTER TABLE\s+"(\w+)"\s+ADD CONSTRAINT\s+"[^"]+"\s+FOREIGN KEY\s+\("account_id"\)\s+REFERENCES\s+"public"\."accounts"\("id"\)/gi;
+  for (const match of initialSql.matchAll(fkPattern)) {
+    tables.add(match[1].toLowerCase());
   }
   return tables;
 }
 
-function latestFunctionBody(functionName: string): string {
-  const header = new RegExp(`create\\s+or\\s+replace\\s+function\\s+public\\.${functionName}\\s*\\(`, "i");
-  const latest = migrations.filter(({ sql }) => header.test(sql)).at(-1);
-  if (!latest) throw new Error(`${functionName} is not defined in any migration`);
-  const start = latest.sql.search(header);
-  const bodyStart = latest.sql.indexOf("$$", start);
-  const bodyEnd = latest.sql.indexOf("$$", bodyStart + 2);
-  return latest.sql.slice(bodyStart + 2, bodyEnd);
+function accountDomainTablesInService(): Set<string> {
+  const blockMatch = invitationsTs.match(
+    /const\s+ACCOUNT_DOMAIN_TABLES\s*=\s*\[([\s\S]*?)\]\s*as\s+const/,
+  );
+  if (!blockMatch) {
+    throw new Error("ACCOUNT_DOMAIN_TABLES not found in invitations.ts");
+  }
+  return new Set(
+    [...blockMatch[1].matchAll(/"([a-z_]+)"/g)].map((m) => m[1]),
+  );
 }
 
-describe("redeem_invitation migration", () => {
-  const body = latestFunctionBody("redeem_invitation");
+describe("redeemInvitation Drizzle invariants", () => {
+  const sqlTables = accountScopedSqlTables();
+  const checkedTables = accountDomainTablesInService();
 
-  it("finds the account-scoped tables it is meant to guard", () => {
-    const tables = accountScopedTables();
-    expect(tables).toContain("contacts");
-    expect(tables).toContain("api_keys");
-    expect(tables).toContain("quick_replies");
+  it("finds the account-scoped tables in drizzle/0000_initial_schema.sql", () => {
+    expect(sqlTables).toContain("contacts");
+    expect(sqlTables).toContain("api_keys");
+    expect(sqlTables).toContain("quick_replies");
+    expect(sqlTables).toContain("pending_message_statuses");
+  });
+
+  it("matches every account_id column defined in src/db/schema/*.ts", () => {
+    const schemaAccountTables = new Set<string>();
+    const tableRe =
+      /pgTable\(\s*"([a-z_]+)"[\s\S]*?uuid\("account_id"\)[\s\S]*?\)/g;
+    // Match each pgTable block individually
+    for (const match of schemaSources.matchAll(/export const \w+ = pgTable\(\s*"([a-z_]+)"/g)) {
+      const tableName = match[1];
+      const start = match.index ?? 0;
+      const nextExport = schemaSources.indexOf("export const ", start + 1);
+      const block = schemaSources.slice(
+        start,
+        nextExport === -1 ? undefined : nextExport,
+      );
+      if (block.includes('uuid("account_id")')) {
+        schemaAccountTables.add(tableName);
+      }
+    }
+    void tableRe;
+    expect([...schemaAccountTables].sort()).toEqual([...sqlTables].sort());
   });
 
   it("checks every account-scoped table for data before deleting the old account", () => {
-    const missing = [...accountScopedTables()]
+    const missing = [...sqlTables]
       .filter((table) => !tablesWithoutDomainData.has(table))
-      .filter((table) => !new RegExp(`from\\s+${table}\\s+where\\s+account_id\\s*=\\s*v_old_account_id`, "i").test(body));
+      .filter((table) => !checkedTables.has(table));
     expect(missing).toEqual([]);
   });
 
   it("refuses when the old account has other members", () => {
-    expect(body).toMatch(/from\s+profiles\s+where\s+account_id\s*=\s*v_old_account_id\s+and\s+user_id\s*<>\s*v_caller_id/i);
+    expect(invitationsTs).toContain("eq(profiles.accountId, callerAccount.oldAccountId)");
+    expect(invitationsTs).toContain("ne(profiles.userId, callerUserId)");
+    expect(invitationsTs).toContain("Your account has other members");
+  });
+
+  it("forbids non-owner invitation roles in schema check constraint", () => {
+    expect(initialSql).toContain(
+      `CONSTRAINT "account_invitations_role_check" CHECK ("account_invitations"."role" <> 'owner')`,
+    );
   });
 });
 
-describe("member RPC migrations", () => {
-  it.each(["set_member_role", "remove_account_member", "transfer_account_ownership"])(
-    "%s locks the caller and target profiles in user_id order",
-    (functionName) => {
-      expect(latestFunctionBody(functionName)).toMatch(
-        /from\s+profiles\s+where\s+user_id\s+in\s*\(\s*auth\.uid\(\),\s*p_\w+\s*\)\s+order\s+by\s+user_id\s+for\s+update/i,
-      );
-    },
-  );
+describe("account-members transaction locking invariants", () => {
+  it.each([
+    "setMemberRole",
+    "removeAccountMember",
+    "transferAccountOwnership",
+  ])("%s locks the caller and target profiles in userId order", (fnName) => {
+    const start = accountMembersTs.indexOf(`export async function ${fnName}`);
+    expect(start).toBeGreaterThan(-1);
+    const nextFn = accountMembersTs.indexOf("export async function ", start + 1);
+    const body = accountMembersTs.slice(start, nextFn === -1 ? undefined : nextFn);
+
+    expect(body).toContain("inArray(profiles.userId,");
+    expect(body).toContain(".orderBy(asc(profiles.userId))");
+    expect(body).toContain('.for("update")');
+  });
 });

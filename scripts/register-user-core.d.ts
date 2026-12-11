@@ -1,3 +1,6 @@
+import type { Pool } from "@neondatabase/serverless";
+import type { NeonDatabase } from "drizzle-orm/neon-serverless";
+
 export const ASSIGNABLE_ROLES: readonly ["admin", "agent", "viewer"];
 export const MIN_PASSWORD_LENGTH: number;
 export const UUID_RE: RegExp;
@@ -11,6 +14,7 @@ export interface ParsedRegisterArgs {
   accountName: string | undefined;
   role: string | undefined;
   listAccounts: boolean;
+  resetPassword: boolean;
   help: boolean;
 }
 
@@ -32,6 +36,16 @@ export interface ValidatedRegistrationInput {
   role: "owner" | "admin" | "agent" | "viewer";
 }
 
+export interface ResetPasswordInput {
+  email?: string;
+  password?: string;
+}
+
+export interface ValidatedResetPasswordInput {
+  email: string;
+  password: string;
+}
+
 export interface AccountSummary {
   id: string;
   name: string;
@@ -48,14 +62,31 @@ export interface RegisteredUserResult {
   role: "owner" | "admin" | "agent" | "viewer";
 }
 
+export interface ResetPasswordResult {
+  userId: string;
+  email: string;
+  revokedSessions: number;
+}
+
 export function loadEnvFiles(cwd?: string): void;
 export function parseRegisterArgs(argv: string[]): ParsedRegisterArgs;
+export function hashPassword(password: string): Promise<string>;
 export function validateRegistrationInput(
   input: RegistrationInput,
 ): ValidatedRegistrationInput;
-export function listAccounts(adminClient: unknown): Promise<AccountSummary[]>;
+export function validateResetPasswordInput(
+  input: ResetPasswordInput,
+): ValidatedResetPasswordInput;
+export function createNeonDb(databaseUrl: string): {
+  db: NeonDatabase;
+  pool: Pool;
+};
+export function listAccounts(db: NeonDatabase): Promise<AccountSummary[]>;
 export function registerUser(
-  adminClient: unknown,
+  db: NeonDatabase,
   rawInput: RegistrationInput,
-  options?: { warn?: (message: string) => void },
 ): Promise<RegisteredUserResult>;
+export function resetUserPassword(
+  db: NeonDatabase,
+  rawInput: ResetPasswordInput,
+): Promise<ResetPasswordResult>;

@@ -1,8 +1,8 @@
 'use client'
 
-import { useRouter } from 'next/navigation'
+import { useNavigate } from '@tanstack/react-router'
 import { Briefcase, ChevronDown, Plus, Radio, UserPlus, Zap } from 'lucide-react'
-import { useTranslations } from 'next-intl'
+import { useTranslations } from "use-intl"
 
 import { buttonVariants } from '@/components/ui/button'
 import {
@@ -51,7 +51,7 @@ export function OverviewHeader({
   onRangeChange: (range: OverviewRange) => void
 }) {
   const t = useTranslations('Dashboard.overview.header')
-  const router = useRouter()
+  const navigate = useNavigate()
   const formatDuration = useFormatDuration()
   const firstName = name?.trim().split(/\s+/)[0] || null
 
@@ -105,7 +105,7 @@ export function OverviewHeader({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-48">
             {NEW_ITEMS.map(({ key, href, icon: Icon }) => (
-              <DropdownMenuItem key={key} onClick={() => router.push(href)}>
+              <DropdownMenuItem key={key} onClick={() => void navigate({ to: href })}>
                 <Icon aria-hidden />
                 {t(key)}
               </DropdownMenuItem>

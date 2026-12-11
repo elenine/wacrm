@@ -13,7 +13,7 @@ import {
   RotateCcw,
   Upload,
 } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
+import { apiFetch } from '@/lib/api-client';
 import {
   uploadAccountMedia,
   MEDIA_MAX_BYTES_BY_KIND,
@@ -31,7 +31,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from "use-intl";
 import { Card, CardContent } from '@/components/ui/card';
 import { SettingsPanelHead } from './settings-panel-head';
 import {
@@ -56,7 +56,6 @@ import type {
   WhatsAppAccountSummary,
 } from '@/types';
 import {
-  WHATSAPP_ACCOUNT_SUMMARY_SELECT,
   formatWhatsAppAccountLabel,
   sortWhatsAppConfigs,
 } from '@/lib/whatsapp/config-lookup';
@@ -142,7 +141,6 @@ export function TemplateManager() {
   // Meta's category ids (stored as-is) → display label in the UI language.
   const categoryLabel = (category: string) =>
     t.has(`categoryLabels.${category}`) ? t(`categoryLabels.${category}`) : category;
-  const supabase = createClient();
   const { user, accountId, loading: authLoading } = useAuth();
 
   const [loading, setLoading] = useState(true);
@@ -189,42 +187,48 @@ export function TemplateManager() {
     [form.header_format, form.header_content],
   );
 
-  // Resize body_samples so it always has exactly bodyVarCount entries.
-  // (We mutate via setForm in an effect so React owns the state.)
-  useEffect(() => {
-    setForm((prev) => {
-      if (prev.body_samples.length === bodyVarCount) return prev;
-      const next = prev.body_samples.slice(0, bodyVarCount);
-      while (next.length < bodyVarCount) next.push('');
-      return { ...prev, body_samples: next };
-    });
-  }, [bodyVarCount]);
+  function syncBodySamples(bodyText: string, current: string[]): string[] {
+    const count = extractVariableIndices(bodyText).length;
+    if (current.length === count) return current;
+    const next = current.slice(0, count);
+    while (next.length < count) next.push('');
+    return next;
+  }
 
   useEffect(() => {
     if (authLoading) return;
-    if (!user || !accountId) {
-      setLoading(false);
-      return;
-    }
-    fetchTemplates(accountId);
-    void (async () => {
-      const { data } = await supabase
-        .from('whatsapp_config')
-        .select(WHATSAPP_ACCOUNT_SUMMARY_SELECT)
-        .eq('account_id', accountId);
-      const sorted = sortWhatsAppConfigs(
-        (data ?? []) as (WhatsAppAccountSummary & { created_at?: string })[],
-      );
-      setWhatsappAccounts(sorted);
-      setSubmitConfigId((prev) => prev || sorted[0]?.id || '');
-    })();
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (cancelled) return;
+      if (!user || !accountId) {
+        setLoading(false);
+        return;
+      }
+      void fetchTemplates();
+      void (async () => {
+        try {
+          const res = await apiFetch<{
+            configs: (WhatsAppAccountSummary & { created_at?: string })[];
+          }>('/api/whatsapp/config?list=1');
+          if (cancelled) return;
+          const sorted = sortWhatsAppConfigs(res.configs ?? []);
+          setWhatsappAccounts(sorted);
+          setSubmitConfigId((prev) => prev || sorted[0]?.id || '');
+        } catch {
+          // Non-fatal: account filter remains hidden if configs cannot load.
+        }
+      })();
+    });
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authLoading, user?.id, accountId]);
 
-  async function fetchTemplates(acctId: string) {
+  async function fetchTemplates() {
     try {
       setLoading(true);
-      setTemplates(await fetchAccountTemplates(supabase, acctId));
+      setTemplates(await fetchAccountTemplates());
     } catch (err) {
       console.error('Failed to fetch templates:', err);
       toast.error(t('toastLoadFailed'));
@@ -275,7 +279,10 @@ export function TemplateManager() {
       header_media_url: template.header_media_url ?? '',
       header_sample: template.sample_values?.header?.[0] ?? '',
       body_text: template.body_text,
-      body_samples: template.sample_values?.body ?? [],
+      body_samples: syncBodySamples(
+        template.body_text,
+        template.sample_values?.body ?? [],
+      ),
       footer_text: template.footer_text ?? '',
       buttons: template.buttons ?? [],
     });
@@ -308,7 +315,10 @@ export function TemplateManager() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(buildSubmitPayload()),
       });
-      const data = await res.json();
+      const data = (await res.json()) as {
+        error?: string;
+        dry_run?: boolean;
+      };
       if (!res.ok) {
         throw new Error(
           data?.error || t(isEdit ? 'editFailedHttp' : 'submitFailedHttp', { status: res.status }),
@@ -316,7 +326,7 @@ export function TemplateManager() {
       }
       // Refresh first, then close — re-opening the dialog
       // immediately should not show a stale list.
-      if (accountId) await fetchTemplates(accountId);
+      if (accountId) await fetchTemplates();
       toast.success(
         data.dry_run
           ? isEdit
@@ -350,14 +360,24 @@ export function TemplateManager() {
             : {},
         ),
       });
-      const data = await res.json();
+      const data = (await res.json()) as {
+        error?: string;
+        total: number;
+        inserted?: number;
+        updated?: number;
+        errors?: Array<{ name: string; language: string; message: string }>;
+        truncated?: boolean;
+      };
       if (!res.ok) {
         throw new Error(data?.error || t('syncFailedHttp', { status: res.status }));
       }
       toast.success(
         t('toastSyncCount', { total: data.total }) +
           (data.inserted || data.updated
-            ? t('toastSyncDetails', { inserted: data.inserted, updated: data.updated })
+            ? t('toastSyncDetails', {
+                inserted: data.inserted ?? 0,
+                updated: data.updated ?? 0,
+              })
             : ''),
       );
       if (Array.isArray(data.errors) && data.errors.length > 0) {
@@ -378,7 +398,7 @@ export function TemplateManager() {
           { duration: 10000 },
         );
       }
-      if (accountId) await fetchTemplates(accountId);
+      if (accountId) await fetchTemplates();
     } catch (err) {
       console.error('Template sync error:', err);
       toast.error(err instanceof Error ? err.message : t('toastSyncError'));
@@ -398,7 +418,7 @@ export function TemplateManager() {
       const res = await fetch(`/api/whatsapp/templates/${target.id}`, {
         method: 'DELETE',
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
         throw new Error(data?.error || t('deleteFailedHttp', { status: res.status }));
       }
@@ -1004,7 +1024,6 @@ export function TemplateManager() {
                     className="bg-muted border-border text-foreground placeholder:text-muted-foreground"
                   />
                   {form.header_format === 'image' && form.header_media_url && (
-                    // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={form.header_media_url}
                       alt={t('headerSampleAlt')}
@@ -1030,7 +1049,14 @@ export function TemplateManager() {
                 placeholder={t.raw('bodyPlaceholder')}
                 value={form.body_text}
                 onChange={(e) =>
-                  setForm({ ...form, body_text: e.target.value })
+                  setForm((prev) => ({
+                    ...prev,
+                    body_text: e.target.value,
+                    body_samples: syncBodySamples(
+                      e.target.value,
+                      prev.body_samples,
+                    ),
+                  }))
                 }
                 rows={4}
                 maxLength={TEMPLATE_LIMITS.bodyMaxLength}

@@ -1,12 +1,8 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { createClient } from "@/lib/supabase/client";
-import {
-  CONVERSATION_SELECT,
-  matchesContactFilters,
-  normalizeConversations,
-} from "@/lib/inbox/conversations";
+import { apiFetch } from "@/lib/api-client";
+import { matchesContactFilters } from "@/lib/inbox/conversations";
 import { applyInboxFilter, type InboxFilter } from "@/lib/inbox/inbox-filters";
 import { cn } from "@/lib/utils";
 import type {
@@ -17,7 +13,7 @@ import type {
 } from "@/types";
 import { Search, ChevronDown, X, Phone, MessageSquarePlus } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
-import { useLocale, useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "use-intl";
 import { getDateLocale } from "@/i18n/date-locale";
 import { useCan } from "@/hooks/use-can";
 import { formatWhatsAppAccountLabel } from "@/lib/whatsapp/config-lookup";
@@ -116,31 +112,21 @@ export function ConversationList({
   });
 
   useEffect(() => {
-    const supabase = createClient();
     let cancelled = false;
 
     (async () => {
-      const { data, error } = await supabase
-        .from("conversations")
-        .select(CONVERSATION_SELECT)
-        .order("last_message_at", { ascending: false });
-
-      if (cancelled) return;
-
-      if (error) {
-        // Supabase errors have non-enumerable properties — log fields explicitly
-        console.error("Failed to fetch conversations:", {
-          message: error.message,
-          details: error.details,
-          hint: error.hint,
-          code: error.code,
-        });
-        setLoading(false);
-        return;
+      try {
+        const data = await apiFetch<{ conversations?: Conversation[] }>(
+          "/api/conversations",
+        );
+        if (cancelled) return;
+        onConversationsLoadedRef.current(data.conversations ?? []);
+      } catch (error) {
+        if (cancelled) return;
+        console.error("Failed to fetch conversations:", error);
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-
-      onConversationsLoadedRef.current(normalizeConversations(data ?? []));
-      setLoading(false);
     })();
 
     return () => {
@@ -154,11 +140,16 @@ export function ConversationList({
   // Tag definitions for the filter picker — loaded once so labels/colours
   // stay stable regardless of which conversations happen to be loaded.
   useEffect(() => {
-    const supabase = createClient();
     let cancelled = false;
     (async () => {
-      const { data } = await supabase.from("tags").select("*").order("name");
-      if (!cancelled && data) setTags(data as Tag[]);
+      try {
+        const data = await apiFetch<{ tags?: Tag[] }>("/api/tags");
+        if (!cancelled && data.tags) setTags(data.tags);
+      } catch (error) {
+        if (!cancelled) {
+          console.error("Failed to fetch tags:", error);
+        }
+      }
     })();
     return () => {
       cancelled = true;

@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Plus } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { formatCurrency } from "@/lib/currency";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 
 interface PipelineBoardProps {
   stages: PipelineStage[];
@@ -144,7 +144,7 @@ export function PipelineBoard({
         ) : null}
       </DragOverlay>
 
-      <style jsx>{`
+      <style>{`
         .pipeline-scroll {
           scroll-behavior: smooth;
         }

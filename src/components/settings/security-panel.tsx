@@ -3,7 +3,7 @@
 import { PasswordForm } from './password-form';
 import { SessionsCard } from './sessions-card';
 import { SettingsPanelHead } from './settings-panel-head';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from "use-intl";
 
 /**
  * "Login & security" section — groups the former Profile-tab password

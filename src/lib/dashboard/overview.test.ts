@@ -1,10 +1,11 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ApiClientError } from '@/lib/api-client'
 import {
   bucketDate,
   busiestBucket,
   busiestHours,
   compare,
-  loadOverview,
+  fetchDashboardOverview,
   minutesBetween,
   needsSetup,
   parseOverviewRange,
@@ -145,16 +146,43 @@ describe('setup', () => {
   })
 })
 
-describe('loadOverview', () => {
-  it('calls the RPC with the range and time zone', async () => {
-    const rpc = vi.fn().mockResolvedValue({ data: { days: 30 }, error: null })
-    const result = await loadOverview({ rpc } as never, 30, 'Europe/Vilnius')
-    expect(rpc).toHaveBeenCalledWith('dashboard_overview', { p_days: 30, p_tz: 'Europe/Vilnius' })
+describe('fetchDashboardOverview', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('requests /api/dashboard/overview with days, tz, and no-store cache', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ days: 30 }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await fetchDashboardOverview(30, 'Europe/Vilnius')
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/dashboard/overview?days=30&tz=Europe%2FVilnius',
+      expect.objectContaining({
+        cache: 'no-store',
+        credentials: 'same-origin',
+      }),
+    )
     expect(result).toEqual({ days: 30 })
   })
 
-  it('throws the RPC error', async () => {
-    const rpc = vi.fn().mockResolvedValue({ data: null, error: { message: 'boom' } })
-    await expect(loadOverview({ rpc } as never, 7, 'UTC')).rejects.toEqual({ message: 'boom' })
+  it('throws ApiClientError when the endpoint returns an error response', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ error: 'boom' }), {
+        status: 500,
+        headers: { 'content-type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(fetchDashboardOverview(7, 'UTC')).rejects.toThrowError(
+      ApiClientError,
+    )
   })
 })

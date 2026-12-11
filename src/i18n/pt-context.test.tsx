@@ -1,6 +1,6 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { createTranslator, NextIntlClientProvider } from 'next-intl';
+import { createTranslator, IntlProvider } from 'use-intl';
 import { format, formatDistance } from 'date-fns';
 import { describe, expect, it, vi } from 'vitest';
 import messages from '../../messages/pt.json';
@@ -102,9 +102,9 @@ describe('Portuguese messages in their UI context', () => {
     (mode, target) => {
       themeState.mode = mode;
       const html = renderToStaticMarkup(
-        <NextIntlClientProvider locale="pt" messages={messages} timeZone="UTC">
+        <IntlProvider locale="pt" messages={messages} timeZone="UTC">
           <ModeToggle />
-        </NextIntlClientProvider>
+        </IntlProvider>
       );
       expect(html).toContain(`aria-label="Mudar para o modo ${target}"`);
     }
@@ -112,9 +112,9 @@ describe('Portuguese messages in their UI context', () => {
 
   it('renders localized theme names, descriptions and accessible mode labels', () => {
     const html = renderToStaticMarkup(
-      <NextIntlClientProvider locale="pt" messages={messages} timeZone="UTC">
+      <IntlProvider locale="pt" messages={messages} timeZone="UTC">
         <AppearancePanel />
-      </NextIntlClientProvider>
+      </IntlProvider>
     );
     expect(html).toContain('aria-label="Usar o modo claro"');
     expect(html).toContain('aria-label="Usar o modo escuro"');

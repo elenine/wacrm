@@ -1,8 +1,13 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { createClient } from '@/lib/supabase/client';
-import { Contact, CustomField, MessageTemplate } from '@/types';
+import { apiFetch } from '@/lib/api-client';
+import {
+  Contact,
+  ContactCustomValue,
+  CustomField,
+  MessageTemplate,
+} from '@/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -13,7 +18,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { ArrowLeft, ArrowRight, Eye, ImageIcon, Loader2 } from 'lucide-react';
-import { useTranslations } from 'next-intl';
+import { useTranslations } from "use-intl";
 import { extractTemplateVariables } from '@/lib/whatsapp/template-validators';
 
 type VariableType = 'static' | 'field' | 'custom_field';
@@ -91,38 +96,43 @@ export function Step3Personalize({
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const supabase = createClient();
-      const [fieldsRes, contactRes] = await Promise.all([
-        supabase.from('custom_fields').select('*').order('field_name'),
-        supabase
-          .from('contacts')
-          .select('*')
-          .order('created_at', { ascending: false })
-          .limit(1)
-          .maybeSingle(),
-      ]);
-      if (cancelled) return;
+      try {
+        const [fieldsRes, contactsRes] = await Promise.all([
+          apiFetch<{ custom_fields: CustomField[] }>('/api/custom-fields').catch(
+            () => ({ custom_fields: [] as CustomField[] }),
+          ),
+          apiFetch<{ contacts: Contact[] }>(
+            '/api/contacts?page=0&pageSize=1',
+          ).catch(() => ({ contacts: [] as Contact[] })),
+        ]);
+        if (cancelled) return;
 
-      setCustomFields(fieldsRes.data ?? []);
-      setLoadingFields(false);
+        setCustomFields(fieldsRes.custom_fields ?? []);
+        setLoadingFields(false);
 
-      const contact = contactRes.data ?? null;
-      setFirstContact(contact);
+        const contact = contactsRes.contacts?.[0] ?? null;
+        setFirstContact(contact);
 
-      if (contact) {
-        const { data: customVals } = await supabase
-          .from('contact_custom_values')
-          .select('custom_field_id, value')
-          .eq('contact_id', contact.id);
-        if (!cancelled) {
-          const map = new Map<string, string>();
-          for (const row of customVals ?? []) {
-            map.set(row.custom_field_id, row.value ?? '');
+        if (contact) {
+          const customValsRes = await apiFetch<{
+            custom_values: ContactCustomValue[];
+          }>(`/api/contacts/${encodeURIComponent(contact.id)}/custom-values`).catch(
+            () => ({ custom_values: [] as ContactCustomValue[] }),
+          );
+          if (!cancelled) {
+            const map = new Map<string, string>();
+            for (const row of customValsRes.custom_values ?? []) {
+              map.set(row.custom_field_id, row.value ?? '');
+            }
+            setFirstContactCustomValues(map);
           }
-          setFirstContactCustomValues(map);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingFields(false);
+          setLoadingPreview(false);
         }
       }
-      setLoadingPreview(false);
     })();
     return () => {
       cancelled = true;
@@ -274,7 +284,6 @@ export function Step3Personalize({
           {mediaHeaderType === 'image' &&
             headerMediaError === null &&
             headerMediaUrl.trim() && (
-              // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={headerMediaUrl.trim()}
                 alt={t('personalize.headerPreviewAlt')}

@@ -42,14 +42,14 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useRouter } from "next/navigation";
+import { useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 
 import {
   validateFlowForActivation,
   type ValidationIssue,
 } from "@/lib/flows/validate";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 import { getT } from "@/lib/i18n/translate";
 import { unlinkNodeReferences } from "@/lib/flows/edges";
 import type { FlowNodeRow, FlowRow } from "@/lib/flows/types";
@@ -258,7 +258,7 @@ export function FlowEditorProvider({
   initialNodes,
   children,
 }: ProviderProps) {
-  const router = useRouter();
+  const navigate = useNavigate();
   const t = useTranslations("Flows.editorState");
 
   const [state, setStateRaw] = useState<BuilderState>(() => ({
@@ -370,7 +370,7 @@ export function FlowEditorProvider({
         }),
       });
       if (!res.ok) {
-        const json = await res.json().catch(() => ({}));
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(json.error ?? t("saveFailedStatus", { status: res.status }));
       }
       setDirty(false);
@@ -406,7 +406,7 @@ export function FlowEditorProvider({
           body: JSON.stringify({ status: next }),
         });
         if (!res.ok) {
-          const json = await res.json().catch(() => ({}));
+          const json = (await res.json().catch(() => ({}))) as { error?: string };
           throw new Error(json.error ?? t("statusUpdateFailedStatus", { status: res.status }));
         }
         setStateRaw((s) => ({ ...s, status: next }));
@@ -436,12 +436,12 @@ export function FlowEditorProvider({
         method: "DELETE",
       });
       if (!res.ok) throw new Error(t("deleteFailedStatus", { status: res.status }));
-      router.push("/flows");
+      void navigate({ to: "/flows" });
     } catch (err) {
       const msg = err instanceof Error ? err.message : t("deleteFailed");
       toast.error(msg);
     }
-  }, [initialFlow.id, router, state.name, t]);
+  }, [initialFlow.id, navigate, state.name, t]);
 
   // ---- Node mutations ----
   const updateNode = useCallback(

@@ -1,4 +1,7 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
+import { and, eq, inArray } from "drizzle-orm";
+import type { Db } from "@/db";
+import { contacts } from "@/db/schema/crm";
+import { serializeContact } from "@/db/serializers";
 import {
   normalizePhone,
   parseInternationalPhone,
@@ -22,6 +25,9 @@ export function normalizeKey(phone: string): string {
   return normalizePhone(phone);
 }
 
+/** Alias of {@link normalizeKey}. */
+export const normalizePhoneKey = normalizeKey;
+
 /** Minimal shape we need back from a contacts lookup. */
 export interface ExistingContact {
   id: string;
@@ -35,22 +41,29 @@ export interface ExistingContact {
  * or null.
  */
 export async function findExistingContact(
-  db: SupabaseClient,
+  db: Db,
   accountId: string,
   phone: string,
 ): Promise<ExistingContact | null> {
   const normalized = normalizePhone(phone);
   if (!normalized) return null;
 
-  const { data, error } = await db
-    .from("contacts")
-    .select("*")
-    .eq("account_id", accountId)
-    .in("phone_normalized", phoneVariants(normalized));
+  const rows = await db
+    .select()
+    .from(contacts)
+    .where(
+      and(
+        eq(contacts.accountId, accountId),
+        inArray(contacts.phoneNormalized, phoneVariants(normalized)),
+      ),
+    );
 
-  if (error || !data) return null;
+  if (rows.length === 0) return null;
 
-  return pickBestPhoneMatch(data as ExistingContact[], phone);
+  return pickBestPhoneMatch(
+    rows.map((row) => serializeContact(row) as ExistingContact),
+    phone,
+  );
 }
 
 export function pickBestPhoneMatch<T extends { phone: string }>(
@@ -76,27 +89,23 @@ export function isExactMatch(existing: ExistingContact, phone: string): boolean 
 
 /**
  * True for a Postgres unique-constraint violation (SQLSTATE 23505).
- * Used as the backstop when the DB unique index rejects a racing or
- * format-equal insert that slipped past the in-app check.
+ * Checks both top-level `error.code` and Drizzle's wrapped `error.cause.code`.
  */
 export function isUniqueViolation(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
-  return (error as { code?: string }).code === "23505";
+  const record = error as { code?: unknown; cause?: unknown };
+  if (record.code === "23505") return true;
+  if (record.cause && typeof record.cause === "object") {
+    return (record.cause as { code?: unknown }).code === "23505";
+  }
+  return false;
 }
 
 /**
  * De-duplicate parsed CSV rows by normalized phone, keeping the first
  * occurrence of each. Rows whose phone is not a usable international
  * number are dropped too, but counted separately as `invalid` rather
- * than folded into `duplicates` — they never duplicated anything, and
- * the import result should say so instead of telling the user a
- * contact with a real, unique number was skipped as a dupe.
- *
- * "Usable" means `parseInternationalPhone` accepts it: a leading `+`
- * and country code are required. A CSV of national-format numbers
- * ("4155551212") is the bulk version of issue #586 — every row would
- * be stored and later delivered to the wrong country — so those rows
- * are reported as invalid here, before anything is written.
+ * than folded into `duplicates`.
  */
 export function dedupeByPhone<T extends { phone: string }>(
   rows: T[],

@@ -5,7 +5,7 @@ import { Check, Moon, Palette, SunMoon, Sun } from "lucide-react";
 import { useTheme } from "@/hooks/use-theme";
 import { MODES, THEMES, type Mode, type ThemeId } from "@/lib/themes";
 import { cn } from "@/lib/utils";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 import { SettingsPanelHead } from "./settings-panel-head";
 
 /**

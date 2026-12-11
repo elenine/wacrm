@@ -47,7 +47,7 @@ import {
   MEDIA_MAX_BYTES_BY_KIND,
 } from "@/lib/storage/upload-media";
 import { ReplyQuote } from "./reply-quote";
-import { useTranslations } from "next-intl";
+import { useTranslations } from "use-intl";
 import {
   InteractiveBuilder,
   blankButtonsPayload,
@@ -281,7 +281,11 @@ export function MessageComposer({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ conversation_id: conversationId }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as {
+        code?: string;
+        error?: string;
+        draft?: string;
+      };
       if (!res.ok) {
         if (data.code === "ai_not_configured") {
           toast.error(t("aiNotConfigured"));
@@ -356,7 +360,7 @@ export function MessageComposer({
           interactive_payload: interactivePayload,
         }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
         toast.error(data.error ?? t("quickReplySaveError"));
         return;
@@ -866,7 +870,6 @@ function MediaDraftPreview({
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           {draft.kind === "image" && (
-            // eslint-disable-next-line @next/next/no-img-element
             <img
               src={draft.mediaUrl}
               alt={draft.filename}

@@ -21,7 +21,11 @@ export async function fetchAiAccountStatus(
   try {
     const res = await fetchImpl('/api/ai/config', { cache: 'no-store' })
     if (!res.ok) return { autoReplyOn: false }
-    const j = await res.json()
+    const j = (await res.json()) as {
+      configured?: boolean
+      is_active?: boolean
+      auto_reply_enabled?: boolean
+    } | null
     const status = {
       autoReplyOn: !!(j?.configured && j?.is_active && j?.auto_reply_enabled),
     }
