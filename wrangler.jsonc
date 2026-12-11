@@ -39,9 +39,8 @@
       "new_sqlite_classes": ["AccountRealtimeHub"]
     }
   ],
-  "triggers": {
-    "crons": ["* * * * *"]
-  },
+  // Re-enable native Cron Trigger once a Workers Free cron slot is available or Workers Paid is active:
+  // "triggers": { "crons": ["* * * * *"] },
   "vars": {
     "APP_LOCALE": "en",
     "PUBLIC_SITE_URL": "https://wacrm.elenine.com",
