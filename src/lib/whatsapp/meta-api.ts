@@ -862,16 +862,53 @@ export async function sendReactionMessage(
 }
 
 // ============================================================
-// Typing indicator (rides on the read receipt)
+// Read receipts & typing indicator
 // ============================================================
 
-export interface SendTypingIndicatorArgs {
+export interface MarkMessageAsReadArgs {
   phoneNumberId: string
   accessToken: string
-  /** Meta's wamid of the INBOUND message we're about to answer — must
-   *  come from a received-message webhook, not one of our own sends. */
+  /** Meta's wamid of the INBOUND customer message — must come from a
+   *  received-message webhook, not one of our own sends. */
   messageId: string
 }
+
+async function postReadStatus(
+  args: MarkMessageAsReadArgs,
+  extra?: Record<string, unknown>
+): Promise<void> {
+  const { phoneNumberId, accessToken, messageId } = args
+  const url = `${META_API_BASE}/${phoneNumberId}/messages`
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      status: 'read',
+      message_id: messageId,
+      ...extra,
+    }),
+  })
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+}
+
+/**
+ * Mark an inbound customer message as read so Meta sends blue ticks
+ * ("seen") to the end user. Meta marks the named message and any
+ * earlier messages in the conversation as read.
+ */
+export async function markMessageAsRead(
+  args: MarkMessageAsReadArgs
+): Promise<void> {
+  await postReadStatus(args)
+}
+
+export type SendTypingIndicatorArgs = MarkMessageAsReadArgs
 
 /**
  * Mark an inbound message as read AND show "typing…" to the customer.
@@ -890,24 +927,7 @@ export interface SendTypingIndicatorArgs {
 export async function sendTypingIndicator(
   args: SendTypingIndicatorArgs
 ): Promise<void> {
-  const { phoneNumberId, accessToken, messageId } = args
-  const url = `${META_API_BASE}/${phoneNumberId}/messages`
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${accessToken}`,
-    },
-    body: JSON.stringify({
-      messaging_product: 'whatsapp',
-      status: 'read',
-      message_id: messageId,
-      typing_indicator: { type: 'text' },
-    }),
-  })
-  if (!response.ok) {
-    await throwMetaError(response, `Meta API error: ${response.status}`)
-  }
+  await postReadStatus(args, { typing_indicator: { type: 'text' } })
 }
 
 // ============================================================

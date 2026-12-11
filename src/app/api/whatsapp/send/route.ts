@@ -13,6 +13,7 @@ import {
 } from '@/lib/whatsapp/send-message'
 import { isUniqueViolation } from '@/lib/contacts/dedupe'
 import { resolveWhatsAppConfig } from '@/lib/whatsapp/config-lookup'
+import { markConversationMessagesRead } from '@/lib/whatsapp/mark-read'
 import { getT } from '@/lib/i18n/translate'
 
 const t = getT('Api')
@@ -194,6 +195,18 @@ export async function POST(request: Request) {
         replyToMessageId: reply_to_message_id,
         senderId: userId,
       })
+
+      // Best-effort read receipt: replying implies the agent saw the
+      // customer's inbound message, even when sent via contact_id without
+      // opening the inbox thread first. Never fail a succeeded send.
+      try {
+        await markConversationMessagesRead(supabase, accountId, conversationId)
+      } catch (err) {
+        console.warn(
+          '[whatsapp/send] best-effort mark-read failed:',
+          err instanceof Error ? err.message : err,
+        )
+      }
 
       return NextResponse.json({
         success: true,

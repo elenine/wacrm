@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { sendTypingIndicator } from './meta-api'
+import { markMessageAsRead, sendTypingIndicator } from './meta-api'
 
 /**
  * Meta's typing indicator is a field on the read-status update: one
@@ -61,5 +61,37 @@ describe('sendTypingIndicator', () => {
     await expect(
       sendTypingIndicator({ ...BASE, messageId: 'wamid.bogus' }),
     ).rejects.toThrow('(#100) Invalid message id')
+  })
+})
+
+describe('markMessageAsRead', () => {
+  it('posts the read-status envelope without typing_indicator for the inbound wamid', async () => {
+    await markMessageAsRead({ ...BASE, messageId: 'wamid.inbound-2' })
+    expect(capturedUrl).toBe('https://graph.facebook.com/v21.0/pn-1/messages')
+    expect(capturedInit?.method).toBe('POST')
+    expect(capturedInit?.headers).toMatchObject({
+      Authorization: 'Bearer tok',
+      'Content-Type': 'application/json',
+    })
+    expect(JSON.parse(String(capturedInit?.body))).toEqual({
+      messaging_product: 'whatsapp',
+      status: 'read',
+      message_id: 'wamid.inbound-2',
+    })
+  })
+
+  it('surfaces Meta error messages so callers can log or report them', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({ error: { message: '(#100) Invalid parameter', code: 100 } }),
+          { status: 400 },
+        ),
+      ),
+    )
+    await expect(
+      markMessageAsRead({ ...BASE, messageId: 'wamid.bogus' }),
+    ).rejects.toThrow('(#100) Invalid parameter')
   })
 })

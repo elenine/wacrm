@@ -196,9 +196,13 @@ export function MessageThread({
   const tTimer = useTranslations("Inbox.sessionTimer");
   const tQuote = useTranslations("Inbox.replyQuote");
 
-  const { user } = useAuth();
+  const { user, canSendMessages } = useAuth();
   const { getPresence, getRow, now } = usePresence();
   const [loading, setLoading] = useState(false);
+  const [isTabVisible, setIsTabVisible] = useState(
+    () => typeof document === "undefined" || document.visibilityState === "visible",
+  );
+  const lastMarkedReadKeyRef = useRef<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrollAnchorRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
   const [olderPages, setOlderPages] = useState<{
@@ -336,6 +340,21 @@ export function MessageThread({
 
   const conversationId = conversation?.id;
   const hasUnread = (conversation?.unread_count ?? 0) > 0;
+  const latestUnreadCustomerWamid = useMemo(() => {
+    if (!conversationId) return null;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const m = messages[i];
+      if (
+        m.conversation_id === conversationId &&
+        m.sender_type === "customer" &&
+        m.status !== "read" &&
+        m.message_id
+      ) {
+        return m.message_id;
+      }
+    }
+    return null;
+  }, [conversationId, messages]);
   const hasOlderMessages =
     !!olderPages && olderPages.conversationId === conversationId && olderPages.hasOlder;
 
@@ -564,6 +583,49 @@ export function MessageThread({
         if (error) console.error("Failed to reset unread_count:", error);
       });
   }, [conversationId, hasUnread]);
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      setIsTabVisible(document.visibilityState === "visible");
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, []);
+
+  // Send a WhatsApp Cloud API read receipt (blue ticks) when an agent
+  // views an unread customer message in a visible tab. Best-effort and
+  // deduplicated per (conversationId, latest wamid).
+  useEffect(() => {
+    if (
+      !conversationId ||
+      !canSendMessages ||
+      !isTabVisible ||
+      !latestUnreadCustomerWamid
+    ) {
+      return;
+    }
+    const key = `${conversationId}:${latestUnreadCustomerWamid}`;
+    if (lastMarkedReadKeyRef.current === key) return;
+    lastMarkedReadKeyRef.current = key;
+
+    fetch("/api/whatsapp/read", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversation_id: conversationId }),
+    })
+      .then((res) => {
+        if (!res.ok && lastMarkedReadKeyRef.current === key) {
+          lastMarkedReadKeyRef.current = null;
+        }
+      })
+      .catch(() => {
+        if (lastMarkedReadKeyRef.current === key) {
+          lastMarkedReadKeyRef.current = null;
+        }
+      });
+  }, [conversationId, canSendMessages, isTabVisible, latestUnreadCustomerWamid]);
 
   // Auto-scroll to bottom on new messages
   useLayoutEffect(() => {

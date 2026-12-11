@@ -45,3 +45,6 @@ next-env.d.ts
 
 # supabase
 supabase/.temp/
+
+# private local credentials & operational notes (never commit)
+/.private/
