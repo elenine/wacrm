@@ -4,6 +4,7 @@ import { contacts, conversations, messages } from '@/db/schema';
 import { serializeContact } from '@/db/serializers';
 import { isUuid } from '@/lib/api/v1/pagination';
 import { requireRole, toErrorResponse } from '@/lib/auth/account';
+import { requireConversationAccess } from '@/lib/auth/number-access';
 import { getT } from '@/lib/i18n/translate';
 import {
   removeBusinessReaction,
@@ -87,6 +88,9 @@ export const Route = createFileRoute('/api/whatsapp/react')({
               { status: 404 },
             );
           }
+
+          // Reacting is a send: needs "agent" on the thread's number.
+          await requireConversationAccess(ctx, row.conversationId, 'agent');
 
           if (!row.metaMessageId) {
             return Response.json(

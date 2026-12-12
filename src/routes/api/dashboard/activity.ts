@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull, or } from "drizzle-orm";
 import { createFileRoute } from "@tanstack/react-router";
 import {
   automationLogs,
@@ -11,6 +11,13 @@ import {
   pipelineStages,
 } from "@/db/schema";
 import { getCurrentAccount, toErrorResponse } from "@/lib/auth/account";
+import {
+  configFilterSql,
+  contactVisibilitySql,
+  loadNumberAccess,
+  readRequestedScope,
+  resolveScope,
+} from "@/lib/auth/number-access";
 import { groupInboundMessages } from "@/lib/dashboard/activity-grouping";
 import type { ActivityItem } from "@/lib/dashboard/types";
 import { getT } from "@/lib/i18n/translate";
@@ -38,6 +45,22 @@ export const Route = createFileRoute("/api/dashboard/activity")({
           const url = new URL(request.url);
           const limit = parseLimit(url.searchParams.get("limit"));
 
+          // Activity is limited to the selected scope / numbers the caller
+          // may see; members only see contacts and deals they can see.
+          const access = await loadNumberAccess(ctx);
+          const scope = resolveScope(access, readRequestedScope(request));
+          const numberOnConv = configFilterSql(
+            conversations.whatsappConfigId,
+            access,
+            scope,
+          );
+          const numberOnBroadcast = configFilterSql(
+            broadcasts.whatsappConfigId,
+            access,
+            scope,
+          );
+          const contactVisible = contactVisibilitySql(access, ctx.userId);
+
           const [msgRows, contactRows, dealRows, broadcastRows, autoLogRows] =
             await Promise.all([
               ctx.db
@@ -58,6 +81,7 @@ export const Route = createFileRoute("/api/dashboard/activity")({
                   and(
                     eq(conversations.accountId, ctx.accountId),
                     eq(messages.senderType, "customer"),
+                    numberOnConv,
                   ),
                 )
                 .orderBy(desc(messages.createdAt))
@@ -71,7 +95,7 @@ export const Route = createFileRoute("/api/dashboard/activity")({
                   createdAt: contacts.createdAt,
                 })
                 .from(contacts)
-                .where(eq(contacts.accountId, ctx.accountId))
+                .where(and(eq(contacts.accountId, ctx.accountId), contactVisible))
                 .orderBy(desc(contacts.createdAt))
                 .limit(10),
 
@@ -84,7 +108,15 @@ export const Route = createFileRoute("/api/dashboard/activity")({
                 })
                 .from(deals)
                 .leftJoin(pipelineStages, eq(pipelineStages.id, deals.stageId))
-                .where(eq(deals.accountId, ctx.accountId))
+                .leftJoin(contacts, eq(contacts.id, deals.contactId))
+                .where(
+                  and(
+                    eq(deals.accountId, ctx.accountId),
+                    contactVisible
+                      ? or(eq(deals.userId, ctx.userId), contactVisible)
+                      : undefined,
+                  ),
+                )
                 .orderBy(desc(deals.updatedAt))
                 .limit(10),
 
@@ -97,7 +129,9 @@ export const Route = createFileRoute("/api/dashboard/activity")({
                   createdAt: broadcasts.createdAt,
                 })
                 .from(broadcasts)
-                .where(eq(broadcasts.accountId, ctx.accountId))
+                .where(
+                  and(eq(broadcasts.accountId, ctx.accountId), numberOnBroadcast),
+                )
                 .orderBy(desc(broadcasts.createdAt))
                 .limit(5),
 
@@ -117,7 +151,14 @@ export const Route = createFileRoute("/api/dashboard/activity")({
                   eq(automations.id, automationLogs.automationId),
                 )
                 .leftJoin(contacts, eq(contacts.id, automationLogs.contactId))
-                .where(eq(automationLogs.accountId, ctx.accountId))
+                .where(
+                  and(
+                    eq(automationLogs.accountId, ctx.accountId),
+                    contactVisible
+                      ? or(isNull(contacts.id), contactVisible)
+                      : undefined,
+                  ),
+                )
                 .orderBy(desc(automationLogs.createdAt))
                 .limit(10),
             ]);

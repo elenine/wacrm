@@ -17,7 +17,14 @@ import {
   FileText,
 } from "lucide-react";
 
+import { useAuth } from "@/hooks/use-auth";
 import { useCan } from "@/hooks/use-can";
+import { useNumberScope } from "@/hooks/use-number-scope";
+import { ScopeGate } from "@/components/numbers/scope-gate";
+import {
+  defaultRunsOnForScope,
+  RunsOnBadges,
+} from "@/components/numbers/runs-on-picker";
 import { getT } from "@/lib/i18n/translate";
 import { Button } from "@/components/ui/button";
 import { GatedButton } from "@/components/ui/gated-button";
@@ -50,6 +57,9 @@ interface FlowRow {
   status: "draft" | "active" | "archived";
   trigger_type: "keyword" | "first_inbound_message" | "manual";
   trigger_config: { keywords?: string[] } | Record<string, unknown>;
+  applies_to_all_numbers?: boolean;
+  whatsapp_config_ids?: string[];
+  can_edit?: boolean;
   execution_count: number;
   last_executed_at: string | null;
   created_at: string;
@@ -94,7 +104,14 @@ export const Route = createFileRoute("/_dashboard/flows/")({
 
 function FlowsPage() {
   const navigate = useNavigate();
-  const canCreate = useCan("send-messages");
+  const canCreateBase = useCan("send-messages");
+  const { isWorkspaceAdmin, hasAnyNumberRole, numbers } = useAuth();
+  const { scope, selectedNumber, appendScope, canActInScope } = useNumberScope();
+  const canCreate =
+    canCreateBase &&
+    (scope === "all"
+      ? isWorkspaceAdmin || hasAnyNumberRole("manager")
+      : canActInScope("manager"));
   const t = useTranslations("Flows.list");
   const tGate = useTranslations("GatedButton");
   const [flows, setFlows] = useState<FlowRow[]>([]);
@@ -106,10 +123,11 @@ function FlowsPage() {
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
     (async () => {
       try {
         const [flowsRes, tmplRes] = await Promise.all([
-          fetch("/api/flows"),
+          fetch(appendScope("/api/flows")),
           fetch("/api/flows/templates"),
         ]);
         if (!flowsRes.ok) {
@@ -137,12 +155,17 @@ function FlowsPage() {
     return () => {
       cancelled = true;
     };
-  }, [t]);
+  }, [t, scope, appendScope]);
 
   async function handleCreate() {
     if (!newName.trim()) return;
     setCreating(true);
     try {
+      const runsOn = defaultRunsOnForScope(
+        isWorkspaceAdmin,
+        selectedNumber?.id,
+        numbers,
+      );
       const res = await fetch("/api/flows", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -150,6 +173,7 @@ function FlowsPage() {
           name: newName.trim(),
           trigger_type: "keyword",
           trigger_config: { keywords: [] },
+          ...runsOn,
         }),
       });
       if (!res.ok) throw new Error(`Create failed: ${res.status}`);
@@ -168,10 +192,15 @@ function FlowsPage() {
   async function handleUseTemplate(slug: string) {
     setCreating(true);
     try {
+      const runsOn = defaultRunsOnForScope(
+        isWorkspaceAdmin,
+        selectedNumber?.id,
+        numbers,
+      );
       const res = await fetch("/api/flows", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ template_slug: slug }),
+        body: JSON.stringify({ template_slug: slug, ...runsOn }),
       });
       if (!res.ok) {
         const json = (await res.json().catch(() => ({}))) as { error?: string };
@@ -204,14 +233,17 @@ function FlowsPage() {
 
   if (loading) {
     return (
-      <div className="flex h-full items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-      </div>
+      <ScopeGate>
+        <div className="flex h-full items-center justify-center">
+          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+        </div>
+      </ScopeGate>
     );
   }
 
   return (
-    <div className="space-y-6 p-6">
+    <ScopeGate>
+      <div className="space-y-6 p-6">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
@@ -332,7 +364,8 @@ function FlowsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+      </div>
+    </ScopeGate>
   );
 }
 
@@ -413,7 +446,14 @@ function FlowCard({
         {flow.description || triggerSummary}
       </p>
 
-      <div className="mt-4 flex items-center gap-3 text-[11px] text-muted-foreground">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <RunsOnBadges
+          appliesToAll={flow.applies_to_all_numbers}
+          selectedIds={flow.whatsapp_config_ids}
+        />
+      </div>
+
+      <div className="mt-3 flex items-center gap-3 text-[11px] text-muted-foreground">
         <span className="inline-flex items-center gap-1">
           <MessageSquare className="h-3 w-3" />
           {t("runCount", { count: flow.execution_count })}
@@ -425,15 +465,17 @@ function FlowCard({
           <Pencil className="h-3.5 w-3.5" />
           {t("edit")}
         </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onDelete}
-          className="text-red-400 hover:bg-red-500/10 hover:text-red-300"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-          {t("delete")}
-        </Button>
+        {flow.can_edit !== false && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onDelete}
+            className="text-red-400 hover:bg-red-500/10 hover:text-red-300"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {t("delete")}
+          </Button>
+        )}
       </div>
     </div>
   );

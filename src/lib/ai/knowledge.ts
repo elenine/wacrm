@@ -1,4 +1,4 @@
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Db } from "@/db";
 import { aiKnowledgeChunks } from "@/db/schema";
 import type { AiConfig } from "./types";
@@ -33,6 +33,7 @@ export async function ingestDocument(
   config: Pick<AiConfig, "embeddingsApiKey">,
   documentId: string,
   content: string,
+  whatsappConfigId: string | null = null,
 ): Promise<IngestResult> {
   const chunks = chunkText(content);
 
@@ -59,6 +60,7 @@ export async function ingestDocument(
       chunks.map((chunkContent, i) => ({
         documentId,
         accountId,
+        whatsappConfigId: whatsappConfigId ?? null,
         chunkIndex: i,
         content: chunkContent,
         embedding: embeddings ? (embeddings[i] ?? null) : null,
@@ -92,6 +94,7 @@ export async function retrieveKnowledge(
   config: Pick<AiConfig, "embeddingsApiKey">,
   queryText: string,
   k = 5,
+  whatsappConfigId?: string | null,
 ): Promise<string[]> {
   const query = queryText.trim();
   if (!query || k <= 0) return [];
@@ -100,10 +103,19 @@ export async function retrieveKnowledge(
   // every draft / auto-reply would pay for a query embedding + two queries
   // just to get [].
   try {
+    const scopeWhere = whatsappConfigId
+      ? and(
+          eq(aiKnowledgeChunks.accountId, accountId),
+          or(
+            isNull(aiKnowledgeChunks.whatsappConfigId),
+            eq(aiKnowledgeChunks.whatsappConfigId, whatsappConfigId),
+          ),
+        )
+      : eq(aiKnowledgeChunks.accountId, accountId);
     const existing = await db
       .select({ id: aiKnowledgeChunks.id })
       .from(aiKnowledgeChunks)
-      .where(eq(aiKnowledgeChunks.accountId, accountId))
+      .where(scopeWhere)
       .limit(1);
     if (existing.length === 0) return [];
   } catch {
@@ -120,10 +132,15 @@ export async function retrieveKnowledge(
       ]);
       if (queryEmbedding) {
         const vectorLit = toVectorLiteral(queryEmbedding);
-        const res = await db.execute<{ id: string; content: string }>(sql`
-          SELECT id, content
-          FROM public.match_ai_knowledge_semantic(${accountId}::uuid, ${vectorLit}::text, ${k}::integer)
-        `);
+        const res = whatsappConfigId
+          ? await db.execute<{ id: string; content: string }>(sql`
+              SELECT id, content
+              FROM public.match_ai_knowledge_semantic_scoped(${accountId}::uuid, ${vectorLit}::text, ${k}::integer, ${whatsappConfigId}::uuid)
+            `)
+          : await db.execute<{ id: string; content: string }>(sql`
+              SELECT id, content
+              FROM public.match_ai_knowledge_semantic(${accountId}::uuid, ${vectorLit}::text, ${k}::integer)
+            `);
         for (const row of (res.rows ?? []) as MatchRow[]) {
           picked.set(row.id, row.content);
         }
@@ -139,10 +156,15 @@ export async function retrieveKnowledge(
   // Lexical top-up (also the sole path when there's no embeddings key).
   if (picked.size < k) {
     try {
-      const res = await db.execute<{ id: string; content: string }>(sql`
-        SELECT id, content
-        FROM public.match_ai_knowledge_fts(${accountId}::uuid, ${query}::text, ${k}::integer)
-      `);
+      const res = whatsappConfigId
+        ? await db.execute<{ id: string; content: string }>(sql`
+            SELECT id, content
+            FROM public.match_ai_knowledge_fts_scoped(${accountId}::uuid, ${query}::text, ${k}::integer, ${whatsappConfigId}::uuid)
+          `)
+        : await db.execute<{ id: string; content: string }>(sql`
+            SELECT id, content
+            FROM public.match_ai_knowledge_fts(${accountId}::uuid, ${query}::text, ${k}::integer)
+          `);
       for (const row of (res.rows ?? []) as MatchRow[]) {
         if (picked.size >= k) break;
         if (!picked.has(row.id)) picked.set(row.id, row.content);

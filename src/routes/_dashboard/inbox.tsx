@@ -4,6 +4,8 @@ import { useTranslations } from "use-intl";
 import { apiFetch } from "@/lib/api-client";
 import { getT } from "@/lib/i18n/translate";
 import { useAuth } from "@/hooks/use-auth";
+import { useNumberScope } from "@/hooks/use-number-scope";
+import { ScopeGate } from "@/components/numbers/scope-gate";
 import type {
   Conversation,
   Message,
@@ -66,6 +68,11 @@ function InboxPage() {
   const navigate = useNavigate();
   const search = Route.useSearch();
   const { accountId, accountStatus } = useAuth();
+  const { scope, selectedNumber } = useNumberScope();
+  const scopeRef = useRef(scope);
+  useEffect(() => {
+    scopeRef.current = scope;
+  }, [scope]);
   /**
    * `?c=<id>` (or `?conversation=<id>`) deep-link support. Used when landing
    * here from the dashboard's recent-conversations list so the right thread
@@ -191,6 +198,12 @@ function InboxPage() {
       );
       const fetched = data.conversation;
       if (!fetched) return;
+      if (
+        scopeRef.current !== "all" &&
+        fetched.whatsapp_config_id !== scopeRef.current
+      ) {
+        return;
+      }
       setConversations((prev) => {
         const existing = prev.find((c) => c.id === fetched.id);
         if (existing) {
@@ -242,7 +255,11 @@ function InboxPage() {
   }, [accountId, accountStatus]);
 
   const effectiveWhatsappConnected =
-    accountStatus !== "loading" && !accountId ? false : whatsappConnected;
+    accountStatus !== "loading" && !accountId
+      ? false
+      : selectedNumber
+        ? selectedNumber.status === "connected"
+        : whatsappConnected;
 
   // Handle realtime message events
   const handleMessageEvent = useCallback(
@@ -307,6 +324,13 @@ function InboxPage() {
       old: Partial<Conversation>;
     }) => {
       const conv = event.new;
+      if (
+        scope !== "all" &&
+        conv.whatsapp_config_id &&
+        conv.whatsapp_config_id !== scope
+      ) {
+        return;
+      }
 
       if (event.eventType === "INSERT") {
         // Prepend immediately for snappy UX so the new conv shows in the
@@ -365,7 +389,7 @@ function InboxPage() {
         }
       }
     },
-    [activeConversation, hydrateConversation],
+    [activeConversation, hydrateConversation, scope],
   );
 
   // Subscribe to realtime. The `isConnected` flag below feeds the
@@ -630,88 +654,97 @@ function InboxPage() {
   // conversation slides the thread in; the thread's back button pops
   // it back to the list. On lg+ both panes render side-by-side as
   // before, unchanged.
-  const hasActiveConv = !!activeConversation;
+  const visibleActiveConversation =
+    activeConversation &&
+    (scope === "all" || activeConversation.whatsapp_config_id === scope)
+      ? activeConversation
+      : null;
+  const visibleActiveContact = visibleActiveConversation ? activeContact : null;
+  const visibleMessages = visibleActiveConversation ? messages : [];
+  const hasActiveConv = !!visibleActiveConversation;
 
   return (
-    <div className="-m-4 flex h-[calc(100vh-3.5rem)] flex-col overflow-hidden sm:-m-6">
-      {/* WhatsApp connection banner — in the flex column, not absolute,
-          so it pushes the panels down instead of overlapping them. */}
-      {effectiveWhatsappConnected === false && (
-        <div className="flex shrink-0 items-center justify-center gap-2 border-b border-amber-500/20 bg-amber-500/10 px-4 py-2">
-          <WifiOff className="h-4 w-4 text-amber-400" />
-          <p className="text-xs text-amber-400">
-            {t("whatsappNotConnected")}
-          </p>
-        </div>
-      )}
-
-      <div className="flex flex-1 overflow-hidden">
-        {/* Left panel: Conversation list.
-            Hidden on mobile when a conversation is selected so the
-            thread can occupy the full width. Always visible on lg+. */}
-        <div
-          className={cn(
-            "flex h-full min-w-0 flex-1 lg:flex-none",
-            hasActiveConv ? "hidden lg:flex" : "flex",
-          )}
-        >
-          <ConversationList
-            activeConversationId={activeConversation?.id ?? null}
-            onSelect={handleSelectConversation}
-            conversations={conversations}
-            onConversationsLoaded={handleConversationsLoaded}
-            resyncToken={resyncToken}
-            initialFilter={parseInboxFilter(search.filter)}
-            whatsappAccounts={whatsappAccounts}
-            onConversationStarted={handleConversationStarted}
-          />
-        </div>
-
-        {/* Center panel: Message thread.
-            Hidden on mobile when no conversation is selected so the
-            list can occupy the full width. Always visible on lg+
-            (shows its own empty-state if no thread is picked yet).
-
-            `min-w-0` is load-bearing: without it, a single wide piece
-            of content inside the thread (long quote preview, very
-            long URL in a message body) forces the flex child past
-            its share and pushes the contact-sidebar panel off-screen
-            on the right. Issue #165. */}
-        <div
-          className={cn(
-            "flex h-full min-w-0 flex-1 lg:flex",
-            hasActiveConv ? "flex" : "hidden lg:flex",
-          )}
-        >
-          <MessageThread
-            conversation={activeConversation}
-            contact={activeContact}
-            messages={messages}
-            onMessagesLoaded={handleMessagesLoaded}
-            onOlderMessagesLoaded={handleOlderMessagesLoaded}
-            onNewMessage={handleNewMessage}
-            onUpdateMessage={handleUpdateMessage}
-            onStatusChange={handleStatusChange}
-            onAssignChange={handleAssignChange}
-            onBack={handleCloseConversation}
-            resyncToken={resyncToken}
-            onRefresh={handleManualRefresh}
-            contactPanelOpen={contactPanelOpen}
-            onToggleContactPanel={handleToggleContactPanel}
-            whatsappAccounts={whatsappAccounts}
-          />
-        </div>
-
-        {/* Right panel: Contact sidebar — desktop only, and only when the
-            agent hasn't collapsed it via the thread-header toggle (#258).
-            Below `lg` it isn't rendered at all (`panelFits`), so the
-            toggle — which is itself desktop-only — never affects it. */}
-        {contactPanelOpen && panelFits && (
-          <div className="hidden lg:block">
-            <ContactSidebar contact={activeContact} />
+    <ScopeGate>
+      <div className="-m-4 flex h-[calc(100vh-3.5rem)] flex-col overflow-hidden sm:-m-6">
+        {/* WhatsApp connection banner — in the flex column, not absolute,
+            so it pushes the panels down instead of overlapping them. */}
+        {effectiveWhatsappConnected === false && (
+          <div className="flex shrink-0 items-center justify-center gap-2 border-b border-amber-500/20 bg-amber-500/10 px-4 py-2">
+            <WifiOff className="h-4 w-4 text-amber-400" />
+            <p className="text-xs text-amber-400">
+              {t("whatsappNotConnected")}
+            </p>
           </div>
         )}
+
+        <div className="flex flex-1 overflow-hidden">
+          {/* Left panel: Conversation list.
+              Hidden on mobile when a conversation is selected so the
+              thread can occupy the full width. Always visible on lg+. */}
+          <div
+            className={cn(
+              "flex h-full min-w-0 flex-1 lg:flex-none",
+              hasActiveConv ? "hidden lg:flex" : "flex",
+            )}
+          >
+            <ConversationList
+              activeConversationId={visibleActiveConversation?.id ?? null}
+              onSelect={handleSelectConversation}
+              conversations={conversations}
+              onConversationsLoaded={handleConversationsLoaded}
+              resyncToken={resyncToken}
+              initialFilter={parseInboxFilter(search.filter)}
+              whatsappAccounts={whatsappAccounts}
+              onConversationStarted={handleConversationStarted}
+            />
+          </div>
+
+          {/* Center panel: Message thread.
+              Hidden on mobile when no conversation is selected so the
+              list can occupy the full width. Always visible on lg+
+              (shows its own empty-state if no thread is picked yet).
+
+              `min-w-0` is load-bearing: without it, a single wide piece
+              of content inside the thread (long quote preview, very
+              long URL in a message body) forces the flex child past
+              its share and pushes the contact-sidebar panel off-screen
+              on the right. Issue #165. */}
+          <div
+            className={cn(
+              "flex h-full min-w-0 flex-1 lg:flex",
+              hasActiveConv ? "flex" : "hidden lg:flex",
+            )}
+          >
+            <MessageThread
+              conversation={visibleActiveConversation}
+              contact={visibleActiveContact}
+              messages={visibleMessages}
+              onMessagesLoaded={handleMessagesLoaded}
+              onOlderMessagesLoaded={handleOlderMessagesLoaded}
+              onNewMessage={handleNewMessage}
+              onUpdateMessage={handleUpdateMessage}
+              onStatusChange={handleStatusChange}
+              onAssignChange={handleAssignChange}
+              onBack={handleCloseConversation}
+              resyncToken={resyncToken}
+              onRefresh={handleManualRefresh}
+              contactPanelOpen={contactPanelOpen}
+              onToggleContactPanel={handleToggleContactPanel}
+              whatsappAccounts={whatsappAccounts}
+            />
+          </div>
+
+          {/* Right panel: Contact sidebar — desktop only, and only when the
+              agent hasn't collapsed it via the thread-header toggle (#258).
+              Below `lg` it isn't rendered at all (`panelFits`), so the
+              toggle — which is itself desktop-only — never affects it. */}
+          {contactPanelOpen && panelFits && (
+            <div className="hidden lg:block">
+              <ContactSidebar contact={visibleActiveContact} />
+            </div>
+          )}
+        </div>
       </div>
-    </div>
+    </ScopeGate>
   );
 }

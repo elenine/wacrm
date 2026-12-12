@@ -9,6 +9,37 @@ Versions follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Pre-1.0, `MINOR` bumps cover new modules; `PATCH` bumps cover bug fixes
 and polish.
 
+## [Unreleased]
+
+Adds multi-number WhatsApp management with per-number configuration,
+per-user per-number role-based access control, and a workspace-wide
+sidebar number switcher.
+
+> **Migration required:** run `pnpm db:migrate` to apply
+> `drizzle/0002_gigantic_shaman.sql` and
+> `drizzle/0003_multi_number_backfill.sql` (adds `whatsapp_number_members`,
+> `whatsapp_number_settings`, `ai_number_agents`, `users.must_change_password`,
+> `Flows`/`Automations` `RunsOn` columns, and backfills existing accounts).
+
+### Added
+
+- **Sidebar number switcher (`?wa=`):** Switch between **All my numbers**
+  and any authorized WhatsApp number across Inbox, Dashboard, Flows,
+  Automations, Broadcasts, Templates, Notifications, and AI Agents, backed
+  by device storage and live unread counts.
+- **Per-user, per-number RBAC:** Assign non-admin members `manager`,
+  `agent`, or `viewer` per WhatsApp number via **Settings → Members**,
+  **Settings → Numbers → Access**, invite links, or direct user creation
+  (temporary password + mandatory first-login password change dialog).
+- **Per-number settings & AI overrides:** Configure per-number colour
+  badges, reply-time SLA targets, business hours with away messages,
+  inbound auto-assignment (`manual`, `round_robin`, `least_busy`),
+  welcome messages/flows, and per-number AI agent prompts, knowledge
+  documents, and playground testing.
+- **Scoped Flows & Automations (`RunsOn`):** Target all numbers
+  (admin-only) or specific managed numbers (manager+), with overlapping
+  keyword conflict checks on flow activation.
+
 ## [0.8.1] — 2026-07-10
 
 Fixes inbound chats fragmenting into multiple threads for the same

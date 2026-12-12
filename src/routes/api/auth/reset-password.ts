@@ -84,7 +84,7 @@ export const Route = createFileRoute("/api/auth/reset-password")({
 
             await tx
               .update(users)
-              .set({ passwordHash })
+              .set({ passwordHash, mustChangePassword: false })
               .where(eq(users.id, resetRow.userId));
 
             await tx

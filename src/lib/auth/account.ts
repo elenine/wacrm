@@ -75,6 +75,7 @@ export interface AccountContext {
     id: string;
     email: string;
     email_verified_at: string | null;
+    must_change_password: boolean;
     created_at: string | null;
   };
 }
@@ -98,6 +99,7 @@ export async function getCurrentAccount(
       userId: users.id,
       userEmail: users.email,
       emailVerifiedAt: users.emailVerifiedAt,
+      mustChangePassword: users.mustChangePassword,
       userCreatedAt: users.createdAt,
       profileId: profiles.id,
       fullName: profiles.fullName,
@@ -151,6 +153,7 @@ export async function getCurrentAccount(
       id: row.userId,
       email: row.userEmail,
       email_verified_at: row.emailVerifiedAt?.toISOString() ?? null,
+      must_change_password: row.mustChangePassword,
       created_at: row.userCreatedAt?.toISOString() ?? null,
     },
   };

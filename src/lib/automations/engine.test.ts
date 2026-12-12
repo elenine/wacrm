@@ -21,7 +21,10 @@ const h = vi.hoisted(() => ({
     owned: null as { id: string } | null,
     ownedCustomField: null as { id: string } | null,
     /** Row the account-scoped `conversations` lookup resolves. */
-    ownedConversation: null as { id: string } | null,
+    ownedConversation: null as {
+      id: string;
+      whatsappConfigId?: string | null;
+    } | null,
     automations: [] as Record<string, unknown>[],
     steps: [] as Record<string, unknown>[],
     fromCalls: [] as string[],
@@ -90,6 +93,8 @@ function toDbRow(tableName: string, r: Record<string, unknown>): Record<string, 
       triggerType: r.trigger_type,
       triggerConfig: r.trigger_config ?? {},
       isActive: r.is_active ?? true,
+      appliesToAllNumbers: r.applies_to_all_numbers ?? true,
+      whatsappConfigIds: (r.whatsapp_config_ids as string[] | undefined) ?? [],
       executionCount: r.execution_count ?? 0,
       lastExecutedAt: r.last_executed_at ? toDate(r.last_executed_at) : null,
       createdAt: toDate(r.created_at),
@@ -478,6 +483,39 @@ describe("runAutomationsForTrigger — tenant isolation", () => {
     const filters = h.state.updateCalls[0].filters;
     expect(filters).toContainEqual(["eq", "id", "c1"]);
     expect(filters).toContainEqual(["eq", "account_id", ACCOUNT]);
+  });
+
+  it("skips automations scoped to another number while running Applies-to-all", async () => {
+    h.state.owned = { id: "c1" };
+    h.state.ownedConversation = { id: "conv-b", whatsappConfigId: "cfg-b" };
+    h.state.automations = [
+      {
+        ...automationWithUpdateStep(),
+        id: "auto-a-only",
+        applies_to_all_numbers: false,
+        whatsapp_config_ids: ["cfg-a"],
+      },
+      {
+        ...automationWithUpdateStep(),
+        id: "auto-all",
+        applies_to_all_numbers: true,
+        whatsapp_config_ids: [],
+      },
+    ];
+    h.state.steps = [
+      { ...updateStep(), id: "s1", automation_id: "auto-a-only" },
+      { ...updateStep(), id: "s2", automation_id: "auto-all" },
+    ];
+
+    await runAutomationsForTrigger({
+      accountId: ACCOUNT,
+      triggerType: "new_message_received",
+      contactId: "c1",
+      context: { conversation_id: "conv-b", message_text: "hi" },
+    });
+
+    expect(h.state.logInserts).toHaveLength(1);
+    expect(h.state.logInserts[0].automation_id).toBe("auto-all");
   });
 });
 

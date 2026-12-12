@@ -9,9 +9,14 @@ import {
 } from "@/db/services/conversations";
 import { isUuid } from "@/lib/api/v1/pagination";
 import { getCurrentAccount, requireRole, toErrorResponse } from "@/lib/auth/account";
+import { requireConversationAccess } from "@/lib/auth/number-access";
+import { userHasNumberRole } from "@/db/services/number-access";
+import { DbServiceError } from "@/db/services/errors";
+import { getT } from "@/lib/i18n/translate";
 import { publishRealtimeEvent } from "@/lib/realtime/publish";
 
 const VALID_STATUSES = new Set(["open", "pending", "closed"]);
+const tNumbers = getT("LibErrors.numbers");
 
 export const Route = createFileRoute("/api/conversations/$id/")({
   server: {
@@ -25,6 +30,8 @@ export const Route = createFileRoute("/api/conversations/$id/")({
               { status: 400 },
             );
           }
+
+          await requireConversationAccess(ctx, params.id, "viewer");
 
           const [row] = await ctx.db
             .select({
@@ -93,6 +100,9 @@ export const Route = createFileRoute("/api/conversations/$id/")({
             );
           }
 
+          // Acting on a thread needs "agent" on the number it belongs to.
+          await requireConversationAccess(ctx, params.id, "agent");
+
           const [existing] = await ctx.db
             .select()
             .from(conversations)
@@ -139,6 +149,24 @@ export const Route = createFileRoute("/api/conversations/$id/")({
               return Response.json(
                 { error: "assigned_agent_id must be a UUID or null" },
                 { status: 400 },
+              );
+            }
+          }
+
+          // The new assignee must be able to work on this number.
+          if (hasAssignee && parsedAssignee) {
+            const ok = await userHasNumberRole(
+              ctx.db,
+              ctx.accountId,
+              parsedAssignee,
+              existing.whatsappConfigId,
+              "agent",
+            );
+            if (!ok) {
+              throw new DbServiceError(
+                400,
+                "assignee_no_access",
+                tNumbers("assigneeNoAccess"),
               );
             }
           }

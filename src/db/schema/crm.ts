@@ -189,6 +189,9 @@ export const conversations = pgTable(
     firstInboundAt: timestamp("first_inbound_at", { withTimezone: true }),
     lastInboundAt: timestamp("last_inbound_at", { withTimezone: true }),
     lastReplyAt: timestamp("last_reply_at", { withTimezone: true }),
+    awayMessageSentAt: timestamp("away_message_sent_at", {
+      withTimezone: true,
+    }),
     closedAt: timestamp("closed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow(),

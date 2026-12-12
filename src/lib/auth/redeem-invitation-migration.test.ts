@@ -7,6 +7,12 @@ const initialSql = readFileSync(
   join(root, "drizzle", "0000_initial_schema.sql"),
   "utf8",
 );
+// Account-scoped tables may be added by later migrations too.
+const allMigrationsSql = readdirSync(join(root, "drizzle"))
+  .filter((name) => name.endsWith(".sql"))
+  .sort()
+  .map((name) => readFileSync(join(root, "drizzle", name), "utf8"))
+  .join("\n");
 const invitationsTs = readFileSync(
   join(root, "src", "db", "services", "invitations.ts"),
   "utf8",
@@ -26,13 +32,15 @@ const tablesWithoutDomainData = new Set([
   "profiles",
   "account_invitations",
   "member_presence",
+  // Per-number grants only reference users that live in the same account.
+  "whatsapp_number_members",
 ]);
 
 function accountScopedSqlTables(): Set<string> {
   const tables = new Set<string>();
   const fkPattern =
     /ALTER TABLE\s+"(\w+)"\s+ADD CONSTRAINT\s+"[^"]+"\s+FOREIGN KEY\s+\("account_id"\)\s+REFERENCES\s+"public"\."accounts"\("id"\)/gi;
-  for (const match of initialSql.matchAll(fkPattern)) {
+  for (const match of allMigrationsSql.matchAll(fkPattern)) {
     tables.add(match[1].toLowerCase());
   }
   return tables;
@@ -54,7 +62,7 @@ describe("redeemInvitation Drizzle invariants", () => {
   const sqlTables = accountScopedSqlTables();
   const checkedTables = accountDomainTablesInService();
 
-  it("finds the account-scoped tables in drizzle/0000_initial_schema.sql", () => {
+  it("finds the account-scoped tables in the drizzle migrations", () => {
     expect(sqlTables).toContain("contacts");
     expect(sqlTables).toContain("api_keys");
     expect(sqlTables).toContain("quick_replies");

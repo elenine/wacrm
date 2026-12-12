@@ -39,6 +39,8 @@ function toDbFlow(r: Record<string, unknown>) {
     triggerType: r.trigger_type ?? "keyword",
     triggerConfig: r.trigger_config ?? {},
     entryNodeId: r.entry_node_id ?? null,
+    appliesToAllNumbers: r.applies_to_all_numbers ?? true,
+    whatsappConfigIds: (r.whatsapp_config_ids as string[] | undefined) ?? [],
     fallbackPolicy: r.fallback_policy ?? {},
     executionCount: r.execution_count ?? 0,
     lastExecutedAt: r.last_executed_at ? toDate(r.last_executed_at) : null,
@@ -382,5 +384,82 @@ describe("dispatchInboundToFlows — entry triggers (#490)", () => {
     expect(result.consumed).toBe(true);
     expect(result.flow_run_id).toBe("run-1");
     expect(startedRuns()).toHaveLength(1);
+  });
+
+  it("skips flows that do not run on the inbound conversation number", async () => {
+    h.state.flows = [
+      {
+        ...KEYWORD_FLOW,
+        id: "flow-num-a",
+        applies_to_all_numbers: false,
+        whatsapp_config_ids: ["cfg-a"],
+      },
+    ];
+
+    const onB = await dispatchInboundToFlows({
+      accountId: "acct-1",
+      userId: "u-1",
+      contactId: "ct-1",
+      conversationId: "cv-1",
+      whatsappConfigId: "cfg-b",
+      message: {
+        kind: "text",
+        text: "order status",
+        meta_message_id: "m-b",
+      },
+      isFirstInboundMessage: false,
+    });
+    expect(onB.consumed).toBe(false);
+
+    const onA = await dispatchInboundToFlows({
+      accountId: "acct-1",
+      userId: "u-1",
+      contactId: "ct-1",
+      conversationId: "cv-1",
+      whatsappConfigId: "cfg-a",
+      message: {
+        kind: "text",
+        text: "order status",
+        meta_message_id: "m-a",
+      },
+      isFirstInboundMessage: false,
+    });
+    expect(onA.consumed).toBe(true);
+  });
+
+  it("prefers number settings welcomeFlowId on first inbound message", async () => {
+    h.state.flows = [
+      {
+        ...KEYWORD_FLOW,
+        id: "flow-generic",
+        trigger_type: "first_inbound_message",
+        trigger_config: {},
+      },
+      {
+        ...KEYWORD_FLOW,
+        id: "flow-welcome",
+        trigger_type: "manual",
+        trigger_config: {},
+        applies_to_all_numbers: false,
+        whatsapp_config_ids: ["cfg-a"],
+      },
+    ];
+
+    const res = await dispatchInboundToFlows({
+      accountId: "acct-1",
+      userId: "u-1",
+      contactId: "ct-1",
+      conversationId: "cv-1",
+      whatsappConfigId: "cfg-a",
+      welcomeFlowId: "flow-welcome",
+      message: {
+        kind: "text",
+        text: "hi",
+        meta_message_id: "m-welcome",
+      },
+      isFirstInboundMessage: true,
+    });
+    expect(res.consumed).toBe(true);
+    expect(startedRuns()[0].row.flowId).toBe("flow-welcome");
   });
 });

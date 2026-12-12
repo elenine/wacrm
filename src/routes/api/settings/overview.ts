@@ -9,6 +9,7 @@ import {
   whatsappConfig,
 } from "@/db/schema";
 import { getCurrentAccount, toErrorResponse } from "@/lib/auth/account";
+import { loadNumberAccess } from "@/lib/auth/number-access";
 import { canManageMembers } from "@/lib/auth/roles";
 
 export const Route = createFileRoute("/api/settings/overview")({
@@ -26,7 +27,7 @@ export const Route = createFileRoute("/api/settings/overview")({
             templatesPendingRes,
             tagsRes,
             fieldsRes,
-            whatsappRows,
+            allWhatsappRows,
           ] = await Promise.all([
             ctx.db
               .select({ value: count() })
@@ -85,6 +86,14 @@ export const Route = createFileRoute("/api/settings/overview")({
               .where(eq(whatsappConfig.accountId, ctx.accountId)),
           ]);
 
+          // Members only see (and count) the numbers they can access, without
+          // the Meta phone_number_id.
+          const numberAccess = await loadNumberAccess(ctx);
+          const whatsappRows = allWhatsappRows
+            .filter((r) => numberAccess.roles.has(r.id))
+            .map((r) =>
+              numberAccess.isAdmin ? r : { ...r, phone_number_id: "" },
+            );
           const connectedCount = whatsappRows.filter(
             (r) => r.status === "connected",
           ).length;

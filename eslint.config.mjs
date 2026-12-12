@@ -11,6 +11,7 @@ export default defineConfig([
     "dist/**",
     "out/**",
     "build/**",
+    "docs/wireframes/**",
     "public/opus/**",
     "src/routeTree.gen.ts",
     "worker-configuration.d.ts",

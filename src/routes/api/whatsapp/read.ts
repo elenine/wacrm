@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { isUuid } from '@/lib/api/v1/pagination';
 import { requireRole, toErrorResponse } from '@/lib/auth/account';
+import { requireConversationAccess } from '@/lib/auth/number-access';
 import { getT } from '@/lib/i18n/translate';
 import {
   checkRateLimit,
@@ -53,6 +54,8 @@ export const Route = createFileRoute('/api/whatsapp/read')({
               { status: 404 },
             );
           }
+
+          await requireConversationAccess(ctx, conversationId, 'agent');
 
           const result = await markConversationMessagesRead(
             ctx.db,

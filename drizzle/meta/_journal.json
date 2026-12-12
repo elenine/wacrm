@@ -15,6 +15,20 @@
       "when": 1796956508749,
       "tag": "0001_triggers_and_functions",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797051855242,
+      "tag": "0002_gigantic_shaman",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797051957928,
+      "tag": "0003_multi_number_backfill",
+      "breakpoints": true
     }
   ]
 }

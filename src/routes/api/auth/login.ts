@@ -51,6 +51,7 @@ export const Route = createFileRoute("/api/auth/login")({
               userEmail: users.email,
               passwordHash: users.passwordHash,
               emailVerifiedAt: users.emailVerifiedAt,
+              mustChangePassword: users.mustChangePassword,
               userCreatedAt: users.createdAt,
               profileId: profiles.id,
               fullName: profiles.fullName,
@@ -112,6 +113,7 @@ export const Route = createFileRoute("/api/auth/login")({
                 id: row.userId,
                 email: row.userEmail,
                 email_verified_at: row.emailVerifiedAt?.toISOString() ?? null,
+                must_change_password: row.mustChangePassword,
                 created_at: row.userCreatedAt?.toISOString() ?? null,
               },
               profile: {

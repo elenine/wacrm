@@ -3,6 +3,7 @@ import type { Db } from "@/db";
 import { accountInvitations, accounts, profiles, users } from "@/db/schema";
 import { hashPassword } from "@/lib/auth/password";
 import { DbServiceError } from "./errors";
+import { applyInvitationNumberAccess } from "./number-access";
 
 export type PeekInvitationResult =
   | {
@@ -81,6 +82,8 @@ const ACCOUNT_DOMAIN_TABLES = [
   "ai_knowledge_documents",
   "ai_knowledge_chunks",
   "ai_usage_log",
+  "ai_number_agents",
+  "whatsapp_number_settings",
   "pending_message_statuses",
 ] as const;
 
@@ -184,6 +187,8 @@ export async function redeemInvitation(
       })
       .where(eq(profiles.userId, callerUserId));
 
+    await applyInvitationNumberAccess(tx, inv.accountId, callerUserId, inv);
+
     await tx
       .update(accountInvitations)
       .set({
@@ -269,6 +274,8 @@ export async function acceptInvitationNewUser(
       accountId: inv.accountId,
       accountRole: inv.role,
     });
+
+    await applyInvitationNumberAccess(tx, inv.accountId, createdUser.id, inv);
 
     await tx
       .update(accountInvitations)

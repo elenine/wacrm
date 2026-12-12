@@ -15,12 +15,26 @@ import {
   CardDescription,
 } from '@/components/ui/card';
 import { useTranslations } from "use-intl";
+import { hasMinClientNumberRole, useAuth } from '@/hooks/use-auth';
+import { useNumberScope } from '@/hooks/use-number-scope';
+import { NumberBadge, numberDisplayName } from '@/components/numbers/number-badge';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 
 interface DocSummary {
   id: string;
   title: string;
+  whatsapp_config_id?: string | null;
+  can_edit?: boolean;
   updated_at: string;
 }
+
+const WORKSPACE_SCOPE = '__workspace__';
 
 /** Editor target: 'new' when creating, a doc id when editing, null when closed. */
 type EditTarget = 'new' | string | null;
@@ -39,15 +53,22 @@ export function AiKnowledgeCard({
   const [editing, setEditing] = useState<EditTarget>(null);
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
+  const [targetConfigId, setTargetConfigId] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const [reindexing, setReindexing] = useState(false);
-  const loadedAccountIdRef = useRef<string | null>(null);
+  const loadedScopeKeyRef = useRef<string | null>(null);
   const t = useTranslations('Settings.aiKnowledge');
+  const { isWorkspaceAdmin, numbers } = useAuth();
+  const { scope, selectedNumber, appendScope } = useNumberScope();
+  const managedNumbers = isWorkspaceAdmin
+    ? numbers
+    : numbers.filter((n) => hasMinClientNumberRole(n.my_role, 'manager'));
+  const numbersById = new Map(numbers.map((n) => [n.id, n]));
 
   const fetchDocs = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/ai/knowledge');
+      const res = await fetch(appendScope('/api/ai/knowledge'));
       const data = (await res.json()) as {
         documents?: DocSummary[];
         error?: string;
@@ -59,18 +80,23 @@ export function AiKnowledgeCard({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [appendScope, t]);
 
   useEffect(() => {
-    if (!accountId || loadedAccountIdRef.current === accountId) return;
-    loadedAccountIdRef.current = accountId;
+    if (!accountId) return;
+    const key = `${accountId}:${scope}`;
+    if (loadedScopeKeyRef.current === key) return;
+    loadedScopeKeyRef.current = key;
     void fetchDocs();
-  }, [accountId, fetchDocs]);
+  }, [accountId, scope, fetchDocs]);
 
   const openNew = () => {
     setEditing('new');
     setTitle('');
     setContent('');
+    setTargetConfigId(
+      selectedNumber?.id ?? (isWorkspaceAdmin ? '' : managedNumbers[0]?.id ?? ''),
+    );
   };
 
   const openEdit = async (id: string) => {
@@ -107,12 +133,19 @@ export function AiKnowledgeCard({
     setSaving(true);
     try {
       const isNew = editing === 'new';
+      const payload = isNew
+        ? {
+            title: title.trim(),
+            content: content.trim(),
+            ...(targetConfigId ? { whatsapp_config_id: targetConfigId } : {}),
+          }
+        : { title: title.trim(), content: content.trim() };
       const res = await fetch(
         isNew ? '/api/ai/knowledge' : `/api/ai/knowledge/${editing}`,
         {
           method: isNew ? 'POST' : 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title: title.trim(), content: content.trim() }),
+          body: JSON.stringify(payload),
         },
       );
       const data = (await res.json()) as {
@@ -153,7 +186,9 @@ export function AiKnowledgeCard({
   const reindex = async () => {
     setReindexing(true);
     try {
-      const res = await fetch('/api/ai/knowledge/reindex', { method: 'POST' });
+      const res = await fetch(appendScope('/api/ai/knowledge/reindex'), {
+        method: 'POST',
+      });
       const data = (await res.json()) as {
         failed?: string[];
         keyword_only?: string[];
@@ -220,43 +255,87 @@ export function AiKnowledgeCard({
 
             {docs.length > 0 && (
               <ul className="divide-y divide-border rounded-md border border-border">
-                {docs.map((doc) => (
-                  <li
-                    key={doc.id}
-                    className="flex items-center justify-between gap-2 px-3 py-2"
-                  >
-                    <span className="min-w-0 truncate text-sm text-foreground">
-                      {doc.title}
-                    </span>
-                    {canEdit && (
-                      <span className="flex shrink-0 gap-1">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-8 w-8 p-0"
-                          onClick={() => void openEdit(doc.id)}
-                          title={t('editDoc')}
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-8 w-8 p-0 text-destructive hover:text-destructive"
-                          onClick={() => void remove(doc.id)}
-                          title={t('deleteDoc')}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </span>
-                    )}
-                  </li>
-                ))}
+                {docs.map((doc) => {
+                  const docNum = doc.whatsapp_config_id
+                    ? numbersById.get(doc.whatsapp_config_id) ?? null
+                    : null;
+                  const canEditDoc = canEdit && doc.can_edit !== false;
+                  return (
+                    <li
+                      key={doc.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2"
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="truncate text-sm text-foreground">
+                          {doc.title}
+                        </span>
+                        {docNum ? (
+                          <NumberBadge number={docNum} size="xs" />
+                        ) : (
+                          <span className="shrink-0 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                            {t('workspaceWide')}
+                          </span>
+                        )}
+                      </div>
+                      {canEditDoc && (
+                        <span className="flex shrink-0 gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-8 w-8 p-0"
+                            onClick={() => void openEdit(doc.id)}
+                            title={t('editDoc')}
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-8 w-8 p-0 text-destructive hover:text-destructive"
+                            onClick={() => void remove(doc.id)}
+                            title={t('deleteDoc')}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
 
             {editing !== null ? (
               <div className="space-y-3 rounded-md border border-border p-3">
+                {editing === 'new' &&
+                  (isWorkspaceAdmin ? numbers.length > 0 : managedNumbers.length > 1) && (
+                    <div className="space-y-2">
+                      <Label htmlFor="kb-scope">{t('scopeLabel')}</Label>
+                      <Select
+                        value={targetConfigId || WORKSPACE_SCOPE}
+                        onValueChange={(v) =>
+                          setTargetConfigId(!v || v === WORKSPACE_SCOPE ? '' : v)
+                        }
+                        disabled={saving}
+                      >
+                        <SelectTrigger id="kb-scope">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {isWorkspaceAdmin && (
+                            <SelectItem value={WORKSPACE_SCOPE}>
+                              {t('workspaceWide')}
+                            </SelectItem>
+                          )}
+                          {(isWorkspaceAdmin ? numbers : managedNumbers).map((n) => (
+                            <SelectItem key={n.id} value={n.id}>
+                              {numberDisplayName(n)}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
                 <div className="space-y-2">
                   <Label htmlFor="kb-title">{t('editDocTitle')}</Label>
                   <Input

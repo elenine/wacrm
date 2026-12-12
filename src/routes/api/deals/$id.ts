@@ -16,6 +16,7 @@ import {
 } from "@/db/serializers";
 import { isUuid } from "@/lib/api/v1/pagination";
 import { requireRole, toErrorResponse } from "@/lib/auth/account";
+import { assertDealVisible } from "@/lib/auth/number-access";
 
 const VALID_DEAL_STATUSES = new Set(["open", "won", "lost"]);
 
@@ -25,6 +26,7 @@ export const Route = createFileRoute("/api/deals/$id")({
       PATCH: async ({ request, params }) => {
         try {
           const ctx = await requireRole(request, "agent");
+          await assertDealVisible(ctx, params.id);
           if (!isUuid(params.id)) {
             return Response.json(
               { error: "Invalid deal id" },
@@ -355,6 +357,7 @@ export const Route = createFileRoute("/api/deals/$id")({
       DELETE: async ({ request, params }) => {
         try {
           const ctx = await requireRole(request, "agent");
+          await assertDealVisible(ctx, params.id);
           if (!isUuid(params.id)) {
             return Response.json(
               { error: "Invalid deal id" },

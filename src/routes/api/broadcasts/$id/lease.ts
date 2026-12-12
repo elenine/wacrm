@@ -8,6 +8,7 @@ import {
 } from "@/db/services/broadcasts";
 import { isUuid } from "@/lib/api/v1/pagination";
 import { getCurrentAccount, requireRole, toErrorResponse } from "@/lib/auth/account";
+import { requireBroadcastAccess } from "@/lib/auth/number-access";
 
 export const Route = createFileRoute("/api/broadcasts/$id/lease")({
   server: {
@@ -27,6 +28,7 @@ export const Route = createFileRoute("/api/broadcasts/$id/lease")({
 
           if (action === "status") {
             const ctx = await getCurrentAccount(request);
+            await requireBroadcastAccess(ctx, params.id, "viewer");
             const inFlight = await broadcastDeliveryInFlight(
               ctx.db,
               ctx.accountId,
@@ -36,6 +38,7 @@ export const Route = createFileRoute("/api/broadcasts/$id/lease")({
           }
 
           const ctx = await requireRole(request, "agent");
+          await requireBroadcastAccess(ctx, params.id, "agent");
           const [owned] = await ctx.db
             .select({ id: broadcasts.id })
             .from(broadcasts)

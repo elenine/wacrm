@@ -4,6 +4,7 @@ import { contactCustomValues, contacts, customFields } from "@/db/schema";
 import { serializeCustomValue } from "@/db/serializers";
 import { isUuid } from "@/lib/api/v1/pagination";
 import { getCurrentAccount, requireRole, toErrorResponse } from "@/lib/auth/account";
+import { assertContactVisible } from "@/lib/auth/number-access";
 
 export const Route = createFileRoute("/api/contacts/$id/custom-values/")({
   server: {
@@ -11,6 +12,7 @@ export const Route = createFileRoute("/api/contacts/$id/custom-values/")({
       GET: async ({ request, params }) => {
         try {
           const ctx = await getCurrentAccount(request);
+          await assertContactVisible(ctx, params.id);
           if (!isUuid(params.id)) {
             return Response.json(
               { error: "Invalid contact id" },
@@ -61,6 +63,7 @@ export const Route = createFileRoute("/api/contacts/$id/custom-values/")({
       PUT: async ({ request, params }) => {
         try {
           const ctx = await requireRole(request, "agent");
+          await assertContactVisible(ctx, params.id);
           if (!isUuid(params.id)) {
             return Response.json(
               { error: "Invalid contact id" },

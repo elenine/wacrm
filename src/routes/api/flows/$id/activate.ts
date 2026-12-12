@@ -4,6 +4,12 @@ import { flowNodes, flowRuns, flows } from "@/db/schema";
 import { serializeFlow } from "@/db/serializers";
 import { isUuid } from "@/lib/api/v1/pagination";
 import { requireRole, toErrorResponse } from "@/lib/auth/account";
+import { loadNumberAccess } from "@/lib/auth/number-access";
+import {
+  assertCanEditRunsOn,
+  canViewRunsOn,
+  findKeywordConflicts,
+} from "@/lib/numbers/runs-on";
 import { validateFlowForActivation } from "@/lib/flows/validate";
 import { getT } from "@/lib/i18n/translate";
 
@@ -14,7 +20,8 @@ export const Route = createFileRoute("/api/flows/$id/activate")({
     handlers: {
       POST: async ({ request, params }) => {
         try {
-          const { db, accountId } = await requireRole(request, "agent");
+          const ctx = await requireRole(request, "agent");
+          const { db, accountId } = ctx;
           const { id } = params;
           if (!isUuid(id)) {
             return Response.json(
@@ -41,6 +48,8 @@ export const Route = createFileRoute("/api/flows/$id/activate")({
               triggerType: flows.triggerType,
               triggerConfig: flows.triggerConfig,
               entryNodeId: flows.entryNodeId,
+              appliesToAllNumbers: flows.appliesToAllNumbers,
+              whatsappConfigIds: flows.whatsappConfigIds,
             })
             .from(flows)
             .where(and(eq(flows.id, id), eq(flows.accountId, accountId)))
@@ -53,7 +62,64 @@ export const Route = createFileRoute("/api/flows/$id/activate")({
             );
           }
 
+          const access = await loadNumberAccess(ctx);
+          const scopeRow = {
+            applies_to_all_numbers: existing.appliesToAllNumbers,
+            whatsapp_config_ids: existing.whatsappConfigIds,
+          };
+          if (!canViewRunsOn(access, scopeRow)) {
+            return Response.json(
+              { error: t("common.notFound") },
+              { status: 404 },
+            );
+          }
+          assertCanEditRunsOn(access, scopeRow);
+
           if (status === "active") {
+            // Same keyword on an overlapping number: warn unless forced.
+            const force = new URL(request.url).searchParams.get("force") === "1";
+            if (existing.triggerType === "keyword" && !force) {
+              const activeRows = await db
+                .select({
+                  id: flows.id,
+                  name: flows.name,
+                  triggerType: flows.triggerType,
+                  triggerConfig: flows.triggerConfig,
+                  appliesToAllNumbers: flows.appliesToAllNumbers,
+                  whatsappConfigIds: flows.whatsappConfigIds,
+                })
+                .from(flows)
+                .where(
+                  and(eq(flows.accountId, accountId), eq(flows.status, "active")),
+                );
+              const toLike = (r: {
+                id: string;
+                name: string;
+                triggerType: string;
+                triggerConfig: unknown;
+                appliesToAllNumbers: boolean;
+                whatsappConfigIds: string[];
+              }) => ({
+                id: r.id,
+                name: r.name,
+                trigger_type: r.triggerType,
+                trigger_config: r.triggerConfig,
+                applies_to_all_numbers: r.appliesToAllNumbers,
+                whatsapp_config_ids: r.whatsappConfigIds,
+              });
+              const conflicts = findKeywordConflicts(
+                toLike({ ...existing, id, triggerConfig: existing.triggerConfig }),
+                activeRows.map(toLike),
+                access.allConfigIds,
+              );
+              if (conflicts.length > 0) {
+                return Response.json(
+                  { error: t("flows.keywordConflict"), conflicts },
+                  { status: 409 },
+                );
+              }
+            }
+
             const nodes = await db
               .select({
                 node_key: flowNodes.nodeKey,

@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { requireRole, toErrorResponse } from "@/lib/auth/account";
+import { assertContactVisible } from "@/lib/auth/number-access";
 import { addContactTagAndDispatch } from "@/lib/contacts/tag-events";
 import {
   ContactTagWriteError,
@@ -31,6 +32,7 @@ export const Route = createFileRoute("/api/contacts/$id/tags")({
       POST: async ({ request, params }) => {
         try {
           const ctx = await requireRole(request, "agent");
+          await assertContactVisible(ctx, params.id);
           const contactId = params.id;
           const tagId = await readTagId(request);
           if (!tagId) {
@@ -59,6 +61,7 @@ export const Route = createFileRoute("/api/contacts/$id/tags")({
       DELETE: async ({ request, params }) => {
         try {
           const ctx = await requireRole(request, "agent");
+          await assertContactVisible(ctx, params.id);
           const contactId = params.id;
           const tagId = await readTagId(request);
           if (!tagId) {

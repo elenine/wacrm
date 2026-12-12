@@ -2,10 +2,17 @@ import { and, eq } from "drizzle-orm";
 import { createFileRoute } from "@tanstack/react-router";
 import { aiKnowledgeDocuments } from "@/db/schema";
 import {
+  ForbiddenError,
   getCurrentAccount,
-  requireRole,
   toErrorResponse,
 } from "@/lib/auth/account";
+import {
+  hasMinNumberRole,
+  loadNumberAccess,
+  requireNumberRole,
+  roleOnNumber,
+} from "@/lib/auth/number-access";
+import { hasMinRole } from "@/lib/auth/roles";
 import {
   checkRateLimit,
   rateLimitResponse,
@@ -24,7 +31,8 @@ export const Route = createFileRoute("/api/ai/knowledge/$id")({
     handlers: {
       GET: async ({ request, params }) => {
         try {
-          const { db, accountId } = await getCurrentAccount(request);
+          const ctx = await getCurrentAccount(request);
+          const { db, accountId } = ctx;
           const { id } = params;
           if (!isUuid(id)) {
             return Response.json(
@@ -38,6 +46,7 @@ export const Route = createFileRoute("/api/ai/knowledge/$id")({
               id: aiKnowledgeDocuments.id,
               title: aiKnowledgeDocuments.title,
               content: aiKnowledgeDocuments.content,
+              whatsappConfigId: aiKnowledgeDocuments.whatsappConfigId,
               updatedAt: aiKnowledgeDocuments.updatedAt,
             })
             .from(aiKnowledgeDocuments)
@@ -56,10 +65,23 @@ export const Route = createFileRoute("/api/ai/knowledge/$id")({
             );
           }
 
+          const access = await loadNumberAccess(ctx);
+          const canManageNumber =
+            data.whatsappConfigId !== null &&
+            hasMinNumberRole(roleOnNumber(access, data.whatsappConfigId), "manager");
+          if (!access.isAdmin && data.whatsappConfigId !== null && !canManageNumber) {
+            return Response.json(
+              { error: t("common.notFound") },
+              { status: 404 },
+            );
+          }
+
           return Response.json({
             id: data.id,
             title: data.title,
             content: data.content,
+            whatsapp_config_id: data.whatsappConfigId ?? null,
+            can_edit: access.isAdmin || canManageNumber,
             updated_at: data.updatedAt.toISOString(),
           });
         } catch (err) {
@@ -69,13 +91,8 @@ export const Route = createFileRoute("/api/ai/knowledge/$id")({
 
       PATCH: async ({ request, params }) => {
         try {
-          const { db, accountId, userId } = await requireRole(request, "admin");
-          const limit = checkRateLimit(
-            `ai-kb:${userId}`,
-            RATE_LIMITS.adminAction,
-          );
-          if (!limit.success) return rateLimitResponse(limit);
-
+          const ctx = await getCurrentAccount(request);
+          const { db, accountId, userId } = ctx;
           const { id } = params;
           if (!isUuid(id)) {
             return Response.json(
@@ -83,6 +100,41 @@ export const Route = createFileRoute("/api/ai/knowledge/$id")({
               { status: 404 },
             );
           }
+
+          const [existing] = await db
+            .select({
+              id: aiKnowledgeDocuments.id,
+              whatsappConfigId: aiKnowledgeDocuments.whatsappConfigId,
+            })
+            .from(aiKnowledgeDocuments)
+            .where(
+              and(
+                eq(aiKnowledgeDocuments.accountId, accountId),
+                eq(aiKnowledgeDocuments.id, id),
+              ),
+            )
+            .limit(1);
+
+          if (!existing) {
+            return Response.json(
+              { error: t("common.notFound") },
+              { status: 404 },
+            );
+          }
+
+          if (existing.whatsappConfigId === null) {
+            if (!hasMinRole(ctx.role, "admin")) {
+              throw new ForbiddenError();
+            }
+          } else {
+            await requireNumberRole(ctx, existing.whatsappConfigId, "manager");
+          }
+
+          const limit = checkRateLimit(
+            `ai-kb:${userId}`,
+            RATE_LIMITS.adminAction,
+          );
+          if (!limit.success) return rateLimitResponse(limit);
 
           const body = (await request.json().catch(() => null)) as Record<
             string,
@@ -148,6 +200,7 @@ export const Route = createFileRoute("/api/ai/knowledge/$id")({
                 { embeddingsApiKey },
                 id,
                 content,
+                existing.whatsappConfigId,
               );
             } catch (err) {
               const message =
@@ -194,13 +247,46 @@ export const Route = createFileRoute("/api/ai/knowledge/$id")({
 
       DELETE: async ({ request, params }) => {
         try {
-          const { db, accountId } = await requireRole(request, "admin");
+          const ctx = await getCurrentAccount(request);
+          const { db, accountId } = ctx;
           const { id } = params;
           if (!isUuid(id)) {
             return Response.json(
               { error: t("common.notFound") },
               { status: 404 },
             );
+          }
+
+          const [existing] = await db
+            .select({
+              id: aiKnowledgeDocuments.id,
+              whatsappConfigId: aiKnowledgeDocuments.whatsappConfigId,
+            })
+            .from(aiKnowledgeDocuments)
+            .where(
+              and(
+                eq(aiKnowledgeDocuments.accountId, accountId),
+                eq(aiKnowledgeDocuments.id, id),
+              ),
+            )
+            .limit(1);
+
+          if (!existing) {
+            if (hasMinRole(ctx.role, "admin")) {
+              return Response.json({ success: true });
+            }
+            return Response.json(
+              { error: t("common.notFound") },
+              { status: 404 },
+            );
+          }
+
+          if (existing.whatsappConfigId === null) {
+            if (!hasMinRole(ctx.role, "admin")) {
+              throw new ForbiddenError();
+            }
+          } else {
+            await requireNumberRole(ctx, existing.whatsappConfigId, "manager");
           }
 
           await db

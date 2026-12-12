@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { createFileRoute } from "@tanstack/react-router";
 import { automations, automationSteps } from "@/db/schema";
 import { serializeAutomation } from "@/db/serializers";
@@ -16,6 +16,14 @@ import {
   validateStepsForActivation,
   validateTriggerForActivation,
 } from "@/lib/automations/validate";
+import {
+  allowedConfigIds,
+  loadNumberAccess,
+  readRequestedScope,
+  resolveScope,
+} from "@/lib/auth/number-access";
+import { canEditRunsOn, validateRunsOn } from "@/lib/numbers/runs-on";
+import { runsOnFilterSql } from "@/lib/numbers/runs-on-sql";
 import { getT } from "@/lib/i18n/translate";
 
 const t = getT("Api");
@@ -25,15 +33,30 @@ export const Route = createFileRoute("/api/automations/")({
     handlers: {
       GET: async ({ request }) => {
         try {
-          const { db, accountId } = await getCurrentAccount(request);
-          const rows = await db
+          const ctx = await getCurrentAccount(request);
+          const access = await loadNumberAccess(ctx);
+          const scope = resolveScope(access, readRequestedScope(request));
+          const rows = await ctx.db
             .select()
             .from(automations)
-            .where(eq(automations.accountId, accountId))
+            .where(
+              and(
+                eq(automations.accountId, ctx.accountId),
+                runsOnFilterSql(
+                  automations.appliesToAllNumbers,
+                  automations.whatsappConfigIds,
+                  access,
+                  scope,
+                ),
+              ),
+            )
             .orderBy(desc(automations.createdAt));
 
           return Response.json({
-            automations: rows.map(serializeAutomation),
+            automations: rows.map((r) => {
+              const automation = serializeAutomation(r);
+              return { ...automation, can_edit: canEditRunsOn(access, automation) };
+            }),
           });
         } catch (err) {
           return toErrorResponse(err);
@@ -42,7 +65,10 @@ export const Route = createFileRoute("/api/automations/")({
 
       POST: async ({ request }) => {
         try {
-          const { db, accountId, userId } = await requireRole(request, "agent");
+          const ctx = await requireRole(request, "agent");
+          const { db, accountId, userId } = ctx;
+          const access = await loadNumberAccess(ctx);
+          const postScope = resolveScope(access, readRequestedScope(request));
 
           const body = (await request.json().catch(() => null)) as Record<
             string,
@@ -54,6 +80,19 @@ export const Route = createFileRoute("/api/automations/")({
               { status: 400 },
             );
           }
+
+          const runsOn = validateRunsOn(
+            access,
+            {
+              applies_to_all_numbers: body.applies_to_all_numbers,
+              whatsapp_config_ids: body.whatsapp_config_ids,
+            },
+            {
+              fallbackIds: allowedConfigIds(access, "manager").filter((id) =>
+                postScope.ids.includes(id),
+              ),
+            },
+          );
 
           const {
             name,
@@ -133,6 +172,8 @@ export const Route = createFileRoute("/api/automations/")({
                 triggerType: effectiveTriggerType!,
                 triggerConfig: effectiveTriggerConfig ?? {},
                 isActive: !!is_active,
+                appliesToAllNumbers: runsOn.appliesToAllNumbers,
+                whatsappConfigIds: runsOn.whatsappConfigIds,
               })
               .returning();
 

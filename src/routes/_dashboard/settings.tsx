@@ -10,7 +10,9 @@ import { SettingsOverview } from "@/components/settings/settings-overview";
 import { ProfileForm } from "@/components/settings/profile-form";
 import { SecurityPanel } from "@/components/settings/security-panel";
 import { AppearancePanel } from "@/components/settings/appearance-panel";
-import { WhatsAppConfig } from "@/components/settings/whatsapp-config";
+import { NumbersList } from "@/components/settings/numbers-list";
+import { AddNumberWizard } from "@/components/settings/add-number-wizard";
+import { NumberSettingsView } from "@/components/settings/number-settings/number-settings-view";
 import { TemplateManager } from "@/components/settings/template-manager";
 import { QuickRepliesManager } from "@/components/settings/quick-replies-manager";
 import { FieldsAndTagsPanel } from "@/components/settings/fields-and-tags-panel";
@@ -26,8 +28,12 @@ import {
 const tSidebar = getT("Sidebar");
 
 export const Route = createFileRoute("/_dashboard/settings")({
-  validateSearch: (search: Record<string, unknown>): { tab?: string } => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { tab?: string; number?: string; sub?: string } => ({
     tab: typeof search.tab === "string" ? search.tab : undefined,
+    number: typeof search.number === "string" ? search.number : undefined,
+    sub: typeof search.sub === "string" ? search.sub : undefined,
   }),
   head: () => ({
     meta: [{ title: `${tSidebar("settings")} | wacrm` }],
@@ -38,7 +44,7 @@ export const Route = createFileRoute("/_dashboard/settings")({
 function SettingsPage() {
   const navigate = useNavigate();
   const search = Route.useSearch();
-  const { defaultCurrency } = useAuth();
+  const { defaultCurrency, numbers, isWorkspaceAdmin } = useAuth();
   const { mode } = useTheme();
   const t = useTranslations("Settings");
 
@@ -52,20 +58,52 @@ function SettingsPage() {
     });
   };
 
+  const goWhatsapp = (number?: string, sub?: string) => {
+    void navigate({
+      to: "/settings",
+      search: {
+        tab: "whatsapp",
+        ...(number ? { number } : {}),
+        ...(sub ? { sub } : {}),
+      },
+      replace: true,
+    });
+  };
+
   const hints: Partial<Record<SettingsSection, ReactNode>> = useMemo(
     () => ({
+      whatsapp: numbers.length > 0 ? String(numbers.length) : undefined,
       appearance: mode.charAt(0).toUpperCase() + mode.slice(1),
       deals: defaultCurrency,
     }),
-    [mode, defaultCurrency],
+    [mode, defaultCurrency, numbers.length],
   );
+
+  const whatsappPanel: ReactNode =
+    search.number === "new" && isWorkspaceAdmin ? (
+      <AddNumberWizard
+        onCancel={() => goWhatsapp()}
+        onCreated={(id) => goWhatsapp(id)}
+      />
+    ) : search.number && search.number !== "new" ? (
+      <NumberSettingsView
+        numberId={search.number}
+        initialSubTab={search.sub}
+        onBack={() => goWhatsapp()}
+      />
+    ) : (
+      <NumbersList
+        onSelect={(id) => goWhatsapp(id)}
+        onAdd={() => goWhatsapp("new")}
+      />
+    );
 
   const panel: Record<SettingsSection, ReactNode> = {
     overview: <SettingsOverview onSelect={go} />,
     profile: <ProfileForm />,
     security: <SecurityPanel />,
     appearance: <AppearancePanel />,
-    whatsapp: <WhatsAppConfig />,
+    whatsapp: whatsappPanel,
     templates: <TemplateManager />,
     "quick-replies": <QuickRepliesManager />,
     fields: <FieldsAndTagsPanel />,

@@ -18,6 +18,12 @@ import {
   validateStepsForActivation,
   validateTriggerForActivation,
 } from "@/lib/automations/validate";
+import { loadNumberAccess } from "@/lib/auth/number-access";
+import {
+  assertCanEditRunsOn,
+  canViewRunsOn,
+  validateRunsOn,
+} from "@/lib/numbers/runs-on";
 import { getT } from "@/lib/i18n/translate";
 
 const t = getT("Api");
@@ -126,7 +132,8 @@ export const Route = createFileRoute("/api/automations/$id/")({
     handlers: {
       GET: async ({ request, params }) => {
         try {
-          const { db, accountId } = await getCurrentAccount(request);
+          const ctx = await getCurrentAccount(request);
+          const { db, accountId } = ctx;
           const { id } = params;
           if (!isUuid(id)) {
             return Response.json(
@@ -146,7 +153,11 @@ export const Route = createFileRoute("/api/automations/$id/")({
             )
             .limit(1);
 
-          if (!automation) {
+          const getAccess = await loadNumberAccess(ctx);
+          if (
+            !automation ||
+            !canViewRunsOn(getAccess, serializeAutomation(automation))
+          ) {
             return Response.json(
               { error: t("common.notFound") },
               { status: 404 },
@@ -165,7 +176,8 @@ export const Route = createFileRoute("/api/automations/$id/")({
 
       PATCH: async ({ request, params }) => {
         try {
-          const { db, accountId } = await requireRole(request, "agent");
+          const patchCtx = await requireRole(request, "agent");
+          const { db, accountId } = patchCtx;
           const { id } = params;
           if (!isUuid(id)) {
             return Response.json(
@@ -192,6 +204,8 @@ export const Route = createFileRoute("/api/automations/$id/")({
               isActive: automations.isActive,
               triggerType: automations.triggerType,
               triggerConfig: automations.triggerConfig,
+              appliesToAllNumbers: automations.appliesToAllNumbers,
+              whatsappConfigIds: automations.whatsappConfigIds,
             })
             .from(automations)
             .where(
@@ -202,14 +216,32 @@ export const Route = createFileRoute("/api/automations/$id/")({
             )
             .limit(1);
 
-          if (!existing) {
+          const patchAccess = await loadNumberAccess(patchCtx);
+          const existingScope = {
+            applies_to_all_numbers: existing?.appliesToAllNumbers,
+            whatsapp_config_ids: existing?.whatsappConfigIds,
+          };
+          if (!existing || !canViewRunsOn(patchAccess, existingScope)) {
             return Response.json(
               { error: t("common.notFound") },
               { status: 404 },
             );
           }
+          // Editing needs manager on every number it runs on.
+          assertCanEditRunsOn(patchAccess, existingScope);
 
           const patch: Partial<typeof automations.$inferInsert> = {};
+          if (
+            "applies_to_all_numbers" in body ||
+            "whatsapp_config_ids" in body
+          ) {
+            const runsOn = validateRunsOn(patchAccess, {
+              applies_to_all_numbers: body.applies_to_all_numbers,
+              whatsapp_config_ids: body.whatsapp_config_ids,
+            });
+            patch.appliesToAllNumbers = runsOn.appliesToAllNumbers;
+            patch.whatsappConfigIds = runsOn.whatsappConfigIds;
+          }
           if ("name" in body && typeof body.name === "string") {
             patch.name = body.name;
           }
@@ -286,7 +318,8 @@ export const Route = createFileRoute("/api/automations/$id/")({
 
       DELETE: async ({ request, params }) => {
         try {
-          const { db, accountId } = await requireRole(request, "agent");
+          const delCtx = await requireRole(request, "agent");
+          const { db, accountId } = delCtx;
           const { id } = params;
           if (!isUuid(id)) {
             return Response.json(
@@ -294,6 +327,25 @@ export const Route = createFileRoute("/api/automations/$id/")({
               { status: 404 },
             );
           }
+
+          const [target] = await db
+            .select()
+            .from(automations)
+            .where(
+              and(
+                eq(automations.id, id),
+                eq(automations.accountId, accountId),
+              ),
+            )
+            .limit(1);
+          const delAccess = await loadNumberAccess(delCtx);
+          if (!target || !canViewRunsOn(delAccess, serializeAutomation(target))) {
+            return Response.json(
+              { error: t("common.notFound") },
+              { status: 404 },
+            );
+          }
+          assertCanEditRunsOn(delAccess, serializeAutomation(target));
 
           const deleted = await db
             .delete(automations)

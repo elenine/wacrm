@@ -4,7 +4,9 @@ import { useLocale, useTranslations } from 'use-intl';
 import { apiFetch, ApiClientError } from '@/lib/api-client';
 import { getT } from '@/lib/i18n/translate';
 import { useAuth } from '@/hooks/use-auth';
+import { useNumberScope } from '@/hooks/use-number-scope';
 import { useRealtimeContext } from '@/hooks/use-realtime-provider';
+import { ScopeGate } from '@/components/numbers/scope-gate';
 import type { Notification } from '@/types';
 import { Bell, CheckCheck, Loader2, UserPlus } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
@@ -40,6 +42,7 @@ function NotificationsPage() {
   const dateLocale = getDateLocale(useLocale());
   const navigate = useNavigate();
   const { accountId } = useAuth();
+  const { scope, appendScope } = useNumberScope();
   const { subscribe } = useRealtimeContext();
 
   const [notifications, setNotifications] = useState<Notification[] | null>(
@@ -54,7 +57,7 @@ function NotificationsPage() {
     if (!accountId) return;
     try {
       const data = await apiFetch<NotificationsResponse>(
-        '/api/notifications?limit=100',
+        appendScope('/api/notifications?limit=100'),
       );
       setActorNames(data.actorNames ?? {});
       setContactNames(data.contactNames ?? {});
@@ -67,7 +70,7 @@ function NotificationsPage() {
           : 'Failed to load notifications',
       );
     }
-  }, [accountId]);
+  }, [accountId, appendScope]);
 
   useEffect(() => {
     let active = true;
@@ -77,7 +80,7 @@ function NotificationsPage() {
     return () => {
       active = false;
     };
-  }, [load]);
+  }, [load, scope]);
 
   // Realtime — new assignments appear without a refresh, and a
   // "mark all read" fired from another tab/device stays in sync here.
@@ -178,25 +181,30 @@ function NotificationsPage() {
 
   if (error) {
     return (
-      <div className="flex h-64 flex-col items-center justify-center gap-2">
-        <p className="text-sm text-destructive">{error}</p>
-        <Button variant="outline" onClick={() => void load()}>
-          {t('retry')}
-        </Button>
-      </div>
+      <ScopeGate>
+        <div className="flex h-64 flex-col items-center justify-center gap-2">
+          <p className="text-sm text-destructive">{error}</p>
+          <Button variant="outline" onClick={() => void load()}>
+            {t('retry')}
+          </Button>
+        </div>
+      </ScopeGate>
     );
   }
 
   if (notifications === null) {
     return (
-      <div className="flex h-64 items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-primary" />
-      </div>
+      <ScopeGate>
+        <div className="flex h-64 items-center justify-center">
+          <Loader2 className="h-6 w-6 animate-spin text-primary" />
+        </div>
+      </ScopeGate>
     );
   }
 
   return (
-    <div className="space-y-6">
+    <ScopeGate>
+      <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-foreground">{t('title')}</h1>
@@ -309,6 +317,7 @@ function NotificationsPage() {
           })}
         </ul>
       )}
-    </div>
+      </div>
+    </ScopeGate>
   );
 }

@@ -13,6 +13,12 @@ import {
 } from "@/lib/auth/account";
 import { MAX_FLOW_TIMEOUT_HOURS } from "@/lib/flows/types";
 import { validateFlowForActivation } from "@/lib/flows/validate";
+import { loadNumberAccess } from "@/lib/auth/number-access";
+import {
+  assertCanEditRunsOn,
+  canViewRunsOn,
+  validateRunsOn,
+} from "@/lib/numbers/runs-on";
 import { getT } from "@/lib/i18n/translate";
 
 const t = getT("Api");
@@ -24,6 +30,8 @@ interface PutBody {
   trigger_config?: Record<string, unknown>;
   entry_node_id?: string | null;
   fallback_policy?: Record<string, unknown>;
+  applies_to_all_numbers?: unknown;
+  whatsapp_config_ids?: unknown;
   nodes?: Array<{
     node_key: string;
     node_type: string;
@@ -109,7 +117,8 @@ export const Route = createFileRoute("/api/flows/$id/")({
     handlers: {
       GET: async ({ request, params }) => {
         try {
-          const { db, accountId } = await getCurrentAccount(request);
+          const ctx = await getCurrentAccount(request);
+          const { db, accountId } = ctx;
           const { id } = params;
           if (!isUuid(id)) {
             return Response.json(
@@ -124,7 +133,8 @@ export const Route = createFileRoute("/api/flows/$id/")({
             .where(and(eq(flows.id, id), eq(flows.accountId, accountId)))
             .limit(1);
 
-          if (!flow) {
+          const getAccess = await loadNumberAccess(ctx);
+          if (!flow || !canViewRunsOn(getAccess, serializeFlow(flow))) {
             return Response.json(
               { error: t("common.notFound") },
               { status: 404 },
@@ -148,7 +158,8 @@ export const Route = createFileRoute("/api/flows/$id/")({
 
       PUT: async ({ request, params }) => {
         try {
-          const { db, accountId } = await requireRole(request, "agent");
+          const putCtx = await requireRole(request, "agent");
+          const { db, accountId } = putCtx;
           const { id } = params;
           if (!isUuid(id)) {
             return Response.json(
@@ -158,17 +169,21 @@ export const Route = createFileRoute("/api/flows/$id/")({
           }
 
           const [owned] = await db
-            .select({ id: flows.id })
+            .select()
             .from(flows)
             .where(and(eq(flows.id, id), eq(flows.accountId, accountId)))
             .limit(1);
 
-          if (!owned) {
+          const putAccess = await loadNumberAccess(putCtx);
+          if (!owned || !canViewRunsOn(putAccess, serializeFlow(owned))) {
             return Response.json(
               { error: t("common.notFound") },
               { status: 404 },
             );
           }
+
+          // Editing needs manager on every number the flow runs on.
+          assertCanEditRunsOn(putAccess, serializeFlow(owned));
 
           const body = (await request.json().catch(() => null)) as PutBody | null;
           if (!body || typeof body !== "object") {
@@ -203,6 +218,14 @@ export const Route = createFileRoute("/api/flows/$id/")({
           }
 
           const flowUpdate: FlowUpdateInput = {};
+          if (
+            body.applies_to_all_numbers !== undefined ||
+            body.whatsapp_config_ids !== undefined
+          ) {
+            const runsOn = validateRunsOn(putAccess, body);
+            flowUpdate.applies_to_all_numbers = runsOn.appliesToAllNumbers;
+            flowUpdate.whatsapp_config_ids = runsOn.whatsappConfigIds;
+          }
           if (body.name !== undefined) flowUpdate.name = body.name.trim();
           if (body.description !== undefined) {
             flowUpdate.description = body.description;
@@ -264,6 +287,12 @@ export const Route = createFileRoute("/api/flows/$id/")({
             if (flowUpdate.fallback_policy !== undefined) {
               patch.fallbackPolicy = flowUpdate.fallback_policy;
             }
+            if (flowUpdate.applies_to_all_numbers !== undefined) {
+              patch.appliesToAllNumbers = flowUpdate.applies_to_all_numbers;
+            }
+            if (flowUpdate.whatsapp_config_ids !== undefined) {
+              patch.whatsappConfigIds = flowUpdate.whatsapp_config_ids;
+            }
 
             await db
               .update(flows)
@@ -295,7 +324,8 @@ export const Route = createFileRoute("/api/flows/$id/")({
 
       DELETE: async ({ request, params }) => {
         try {
-          const { db, accountId } = await requireRole(request, "agent");
+          const delCtx = await requireRole(request, "agent");
+          const { db, accountId } = delCtx;
           const { id } = params;
           if (!isUuid(id)) {
             return Response.json(
@@ -303,6 +333,20 @@ export const Route = createFileRoute("/api/flows/$id/")({
               { status: 404 },
             );
           }
+
+          const [target] = await db
+            .select()
+            .from(flows)
+            .where(and(eq(flows.id, id), eq(flows.accountId, accountId)))
+            .limit(1);
+          const delAccess = await loadNumberAccess(delCtx);
+          if (!target || !canViewRunsOn(delAccess, serializeFlow(target))) {
+            return Response.json(
+              { error: t("common.notFound") },
+              { status: 404 },
+            );
+          }
+          assertCanEditRunsOn(delAccess, serializeFlow(target));
 
           const deleted = await db
             .delete(flows)

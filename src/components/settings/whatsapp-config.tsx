@@ -73,7 +73,7 @@ type WhatsAppConfigItem = Omit<WhatsAppConfigType, 'access_token'> & {
   has_verify_token?: boolean;
 };
 
-export function WhatsAppConfig() {
+export function WhatsAppConfig({ lockedConfigId }: { lockedConfigId?: string } = {}) {
   const t = useTranslations('Settings.whatsapp');
   const {
     user,
@@ -241,7 +241,9 @@ export function WhatsAppConfig() {
         const sorted = sortWhatsAppConfigs(res.configs ?? []);
         setConfigs(sorted);
 
-        const targetId = preferredId !== undefined ? preferredId : selectedConfigId;
+        const targetId =
+          lockedConfigId ??
+          (preferredId !== undefined ? preferredId : selectedConfigId);
         const selected =
           (targetId ? sorted.find((c) => c.id === targetId) : null) ??
           sorted[0] ??
@@ -257,7 +259,7 @@ export function WhatsAppConfig() {
         setLoading(false);
       }
     },
-    [t, selectedConfigId, applyConfigToForm, checkHealthForConfig],
+    [t, lockedConfigId, selectedConfigId, applyConfigToForm, checkHealthForConfig],
   );
 
   useEffect(() => {
@@ -276,12 +278,21 @@ export function WhatsAppConfig() {
     void Promise.resolve().then(() => {
       if (cancelled) return;
       loadedAccountIdRef.current = accountId;
-      void fetchConfig(null);
+      void fetchConfig(lockedConfigId ?? null);
     });
     return () => {
       cancelled = true;
     };
-  }, [authLoading, profileLoading, user, accountId, fetchConfig]);
+  }, [authLoading, profileLoading, user, accountId, fetchConfig, lockedConfigId]);
+
+  useEffect(() => {
+    if (!lockedConfigId || authLoading || profileLoading || !user || !accountId) {
+      return;
+    }
+    if (loadedAccountIdRef.current !== accountId) return;
+    if (selectedConfigId === lockedConfigId) return;
+    void fetchConfig(lockedConfigId);
+  }, [lockedConfigId, authLoading, profileLoading, user, accountId, selectedConfigId, fetchConfig]);
 
   async function handleSelectConfig(cfg: WhatsAppConfigItem) {
     setIsCreating(false);
@@ -670,20 +681,22 @@ export function WhatsAppConfig() {
 
   return (
     <section className="animate-in fade-in-50 duration-200">
-      <SettingsPanelHead
-        title={t("title")}
-        description={t("description")}
-        action={
-          canEditSettings && configs.length > 0 && !isCreating ? (
-            <Button size="sm" onClick={handleStartCreate}>
-              <Plus className="size-4" />
-              {t('addAccount')}
-            </Button>
-          ) : undefined
-        }
-      />
+      {!lockedConfigId ? (
+        <SettingsPanelHead
+          title={t("title")}
+          description={t("description")}
+          action={
+            canEditSettings && configs.length > 0 && !isCreating ? (
+              <Button size="sm" onClick={handleStartCreate}>
+                <Plus className="size-4" />
+                {t('addAccount')}
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : null}
 
-      {configs.length > 0 && (
+      {!lockedConfigId && configs.length > 0 && (
         <div className="mb-6 space-y-2">
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
@@ -1229,7 +1242,7 @@ export function WhatsAppConfig() {
               </>
             )}
           </Button>
-          {config && !isCreating && (
+          {!lockedConfigId && config && !isCreating && (
             <Button
               variant="outline"
               onClick={handleReset}

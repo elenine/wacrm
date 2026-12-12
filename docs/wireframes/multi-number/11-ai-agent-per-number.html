@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>11 AI agent per number</title>
+<link rel="stylesheet" href="assets/wireframe.css">
+</head>
+<body data-title="11 · AI agent per number">
+<div id="wfbar"></div>
+<div class="shell">
+  <aside data-sidebar data-active="ai"></aside>
+  <div class="main">
+    <div class="topbar"><div class="row"><h2>AI Agents</h2><span class="badge"><span class="dim">Scope:</span> <b data-scope-label>All my numbers</b></span></div></div>
+    <div class="content">
+      <div class="not-admin">
+        <div class="empty card"><div class="big">🤖</div><h3>AI settings are for Admins and Managers</h3>
+          <p class="mt">You'll see an <span class="badge">🤖 AI replied</span> marker on threads where the number's AI agent answered. A <b>Manager</b> of a number can configure that number's agent (but not the provider or API key).</p></div>
+      </div>
+
+      <div class="only-admin" style="max-width:1000px;margin:0 auto">
+        <div class="card">
+          <div class="row between"><div><h3>Workspace AI provider <span class="chip admin">Admin only</span></h3><p class="small">Shared by every number. Keys are encrypted and never shown again.</p></div><span class="chip ok">● Connected</span></div>
+          <div class="grid3 mt">
+            <div class="field"><label class="lbl">Provider</label><select class="select"><option>OpenAI</option><option>Anthropic</option><option>OpenAI-compatible</option></select></div>
+            <div class="field"><label class="lbl">Model</label><input class="input" value="gpt-4.1-mini"></div>
+            <div class="field"><label class="lbl">API key</label><input class="input mono" disabled value="sk-••••••••••••3f9a"></div>
+          </div>
+        </div>
+
+        <h2 class="mt2 mb">Agent per number</h2>
+        <div class="tabs" data-tabs="ai" id="aitabs"></div>
+        <div id="aipanels"></div>
+
+        <div class="notes">
+          <div class="note" data-n="1">Each number has its own agent: <b>prompt, auto-reply, handoff agent and knowledge</b>. If "Inherit workspace prompt" is on, the number uses the workspace default prompt and only overrides what you change.</div>
+          <div class="note" data-n="2"><b>Knowledge scope:</b> a document is either <i>Shared</i> (used by every number's agent) or tied to one number. The agent for Support can never quote a Sales-only document.</div>
+          <div class="note" data-n="3"><b>Handoff</b> targets are limited to agents/managers of that number, so a conversation is never handed to someone who can't open it.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="assets/wireframe.js"></script>
+<script>
+  var CFG = {
+    sales: { name: 'Sales', phone: '+94 77 123 4567', cls: 'sales', on: true, inherit: false, auto: true, max: 3, handoff: 'Ruwan Bandara (Manager)', agents: ['Ruwan Bandara (Manager)', 'Kasun Silva (Agent)'],
+      prompt: 'You are the sales assistant for Lanka Traders. Answer product and pricing questions in the customer\'s language. Never promise discounts. Hand over when the customer wants to place a bulk order.',
+      docs: [['Price list Dec 2026.pdf', 'Sales only'], ['Shipping policy.pdf', 'Shared'], ['Warranty terms.pdf', 'Shared']] },
+    support: { name: 'Support', phone: '+94 71 555 0101', cls: 'support', on: true, inherit: false, auto: false, max: 2, handoff: 'Ruwan Bandara (Agent)', agents: ['Ruwan Bandara (Agent)'],
+      prompt: 'You are the support assistant. Collect the device model and the problem, suggest the first three troubleshooting steps, then create a ticket for a human.',
+      docs: [['Troubleshooting guide.pdf', 'Support only'], ['Shipping policy.pdf', 'Shared'], ['Warranty terms.pdf', 'Shared']] },
+    kandy: { name: 'Kandy Branch', phone: '+94 81 222 3344', cls: 'kandy', on: false, inherit: true, auto: false, max: 3, handoff: '— none —', agents: ['— none —'],
+      prompt: '(inherits the workspace prompt)', docs: [['Shipping policy.pdf', 'Shared'], ['Warranty terms.pdf', 'Shared']] }
+  };
+  function tgl(on) { return '<span class="toggle' + (on ? ' on' : '') + '"></span>'; }
+  var tabs = '', panels = '';
+  Object.keys(CFG).forEach(function (k, i) {
+    var c = CFG[k];
+    tabs += '<button class="' + (i === 0 ? 'on' : '') + '" data-tab="ai-' + k + '"><span class="nbdot c-' + k + '"></span> ' + c.name + ' ' + (c.on ? '<span class="chip ok">On</span>' : '<span class="chip">Off</span>') + '</button>';
+    panels += '<div class="panel' + (i === 0 ? ' on' : '') + '" data-group="ai" id="ai-' + k + '"><div class="grid2"><div class="card">' +
+      '<div class="row between"><div><h3>Enable AI agent</h3><div class="xs dim">' + c.phone + '</div></div>' + tgl(c.on) + '</div>' +
+      '<div class="row between mt"><div><b>Inherit workspace prompt</b><div class="xs dim">Use the default prompt instead of a custom one</div></div>' + tgl(c.inherit) + '</div>' +
+      '<div class="field mt"><label class="lbl">System prompt</label><textarea class="textarea" style="min-height:130px"' + (c.inherit ? ' disabled' : '') + '>' + c.prompt + '</textarea></div>' +
+      '<div class="row between"><div><b>Auto-reply</b><div class="xs dim">Answer new inbound messages automatically</div></div>' + tgl(c.auto) + '</div>' +
+      '<div class="row mt"><span>Max auto-replies per conversation</span><input class="input" style="width:70px" value="' + c.max + '"></div>' +
+      '<div class="field mt"><label class="lbl">Hand off to</label><select class="select">' + c.agents.map(function (a) { return '<option' + (a === c.handoff ? ' selected' : '') + '>' + a + '</option>'; }).join('') + '</select><div class="hint">Only people with Agent/Manager access to ' + c.name + '.</div></div>' +
+      '<div class="row" style="justify-content:flex-end"><button class="btn primary">Save ' + c.name + '</button></div></div>' +
+      '<div class="col"><div class="card flat"><div class="card-head"><h3>Knowledge</h3><button class="btn sm">＋ Add document</button></div><table class="tbl"><tbody>' +
+      c.docs.map(function (d) { return '<tr><td>📄 ' + d[0] + '</td><td>' + (d[1] === 'Shared' ? '<span class="chip">Shared</span>' : '<span class="badge ' + c.cls + '"><span class="nbdot c-' + k + '"></span>' + d[1] + '</span>') + '</td></tr>'; }).join('') +
+      '</tbody></table></div>' +
+      '<div class="card"><h3>Playground</h3><p class="small">Test as <b>' + c.name + '</b> — uses this number\'s prompt and knowledge.</p><div class="bubble mt" style="max-width:100%">Do you ship to Jaffna?</div><div class="bubble out mt" style="max-width:100%;align-self:auto">Yes! Delivery to Jaffna takes 2–3 working days…</div><div class="copybox mt"><input class="input" placeholder="Type a test message…"><button class="btn">Send</button></div></div></div></div></div>';
+  });
+  document.getElementById('aitabs').innerHTML = tabs;
+  document.getElementById('aipanels').innerHTML = panels;
+</script>
+</body>
+</html>

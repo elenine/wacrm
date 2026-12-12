@@ -1,9 +1,11 @@
 import { and, asc, eq } from "drizzle-orm";
 import { createFileRoute } from "@tanstack/react-router";
 import { automations, automationSteps } from "@/db/schema";
-import { serializeAutomation } from "@/db/serializers";
 import { isUuid } from "@/lib/api/v1/pagination";
 import { requireRole, toErrorResponse } from "@/lib/auth/account";
+import { loadNumberAccess } from "@/lib/auth/number-access";
+import { assertCanEditRunsOn, canViewRunsOn } from "@/lib/numbers/runs-on";
+import { serializeAutomation } from "@/db/serializers";
 import { getT } from "@/lib/i18n/translate";
 
 const t = getT("Api");
@@ -13,7 +15,8 @@ export const Route = createFileRoute("/api/automations/$id/duplicate")({
     handlers: {
       POST: async ({ request, params }) => {
         try {
-          const { db, accountId, userId } = await requireRole(request, "agent");
+          const ctx = await requireRole(request, "agent");
+          const { db, accountId, userId } = ctx;
           const { id } = params;
           if (!isUuid(id)) {
             return Response.json(
@@ -33,12 +36,15 @@ export const Route = createFileRoute("/api/automations/$id/duplicate")({
             )
             .limit(1);
 
-          if (!original) {
+          const access = await loadNumberAccess(ctx);
+          if (!original || !canViewRunsOn(access, serializeAutomation(original))) {
             return Response.json(
               { error: t("common.notFound") },
               { status: 404 },
             );
           }
+          // A copy runs on the same numbers, so it needs the same rights.
+          assertCanEditRunsOn(access, serializeAutomation(original));
 
           const copy = await db.transaction(async (tx) => {
             const [created] = await tx
@@ -50,6 +56,8 @@ export const Route = createFileRoute("/api/automations/$id/duplicate")({
                 description: original.description,
                 triggerType: original.triggerType,
                 triggerConfig: original.triggerConfig,
+                appliesToAllNumbers: original.appliesToAllNumbers,
+                whatsappConfigIds: original.whatsappConfigIds,
                 isActive: false,
               })
               .returning();

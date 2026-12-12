@@ -4,6 +4,7 @@ import type { AiConfig } from "./types";
 
 const h = vi.hoisted(() => ({
   loadAiConfig: vi.fn(),
+  loadNumberAgent: vi.fn(),
   buildConversationContext: vi.fn(),
   retrieveKnowledge: vi.fn(),
   generateReply: vi.fn(),
@@ -20,7 +21,11 @@ const h = vi.hoisted(() => ({
       aiReplyCount: number;
       whatsappConfigId?: string | null;
     } | null,
-    autoResponders: [] as { id: string }[],
+    autoResponders: [] as {
+      id: string;
+      appliesToAllNumbers?: boolean;
+      whatsappConfigIds?: string[];
+    }[],
     claim: true,
     updatePayload: null as Record<string, unknown> | null,
     updates: [] as Record<string, unknown>[],
@@ -29,6 +34,10 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("./config", () => ({ loadAiConfig: h.loadAiConfig }));
+vi.mock("./number-agent", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./number-agent")>()),
+  loadNumberAgent: h.loadNumberAgent,
+}));
 vi.mock("./context", () => ({
   buildConversationContext: h.buildConversationContext,
 }));
@@ -158,6 +167,7 @@ beforeEach(() => {
   h.state.updates = [];
   h.state.latestInbound = [{ messageId: "wamid.inbound-1" }];
   h.loadAiConfig.mockResolvedValue(aiConfig());
+  h.loadNumberAgent.mockResolvedValue(null);
   h.buildConversationContext.mockResolvedValue([{ role: "user", content: "hi" }]);
   h.retrieveKnowledge.mockResolvedValue([]);
   h.generateReply.mockResolvedValue({ text: "Hello!", handoff: false });
@@ -398,5 +408,78 @@ describe("dispatchInboundToAiReply — handoff", () => {
     };
     await dispatchInboundToAiReply(ARGS);
     expect(h.assignConversation).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("dispatchInboundToAiReply — per-number agent scoping", () => {
+  it("enables auto-reply via per-number override when workspace auto-reply is off", async () => {
+    h.loadAiConfig.mockResolvedValue(aiConfig({ autoReplyEnabled: false }));
+    h.state.conv = {
+      assignedAgentId: null,
+      aiAutoreplyDisabled: false,
+      aiReplyCount: 0,
+      whatsappConfigId: "cfg-1",
+    };
+    h.loadNumberAgent.mockResolvedValue({
+      enabled: true,
+      inheritPrompt: false,
+      systemPrompt: "Number-specific prompt",
+      autoReplyEnabled: true,
+      autoReplyMaxPerConversation: 2,
+      handoffAgentId: null,
+    });
+
+    await dispatchInboundToAiReply(ARGS);
+    expect(h.engineSendText).toHaveBeenCalledTimes(1);
+    const systemPrompt = h.generateReply.mock.calls[0][0].systemPrompt as string;
+    expect(systemPrompt).toContain("Number-specific prompt");
+    expect(h.retrieveKnowledge).toHaveBeenCalledWith(
+      expect.anything(),
+      "acct-1",
+      expect.anything(),
+      "hi",
+      5,
+      "cfg-1",
+    );
+  });
+
+  it("suppresses auto-reply when the per-number agent has enabled=false", async () => {
+    h.state.conv = {
+      assignedAgentId: null,
+      aiAutoreplyDisabled: false,
+      aiReplyCount: 0,
+      whatsappConfigId: "cfg-1",
+    };
+    h.loadNumberAgent.mockResolvedValue({
+      enabled: false,
+      inheritPrompt: true,
+      systemPrompt: null,
+      autoReplyEnabled: true,
+      autoReplyMaxPerConversation: 3,
+      handoffAgentId: null,
+    });
+
+    await dispatchInboundToAiReply(ARGS);
+    expect(h.generateReply).not.toHaveBeenCalled();
+    expect(h.engineSendText).not.toHaveBeenCalled();
+  });
+
+  it("does not stand down for an automation scoped to a different number", async () => {
+    h.state.conv = {
+      assignedAgentId: null,
+      aiAutoreplyDisabled: false,
+      aiReplyCount: 0,
+      whatsappConfigId: "cfg-1",
+    };
+    h.state.autoResponders = [
+      {
+        id: "auto-other",
+        appliesToAllNumbers: false,
+        whatsappConfigIds: ["cfg-other"],
+      },
+    ];
+
+    await dispatchInboundToAiReply(ARGS);
+    expect(h.engineSendText).toHaveBeenCalledTimes(1);
   });
 });

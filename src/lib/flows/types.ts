@@ -237,6 +237,9 @@ export interface FlowRow {
   trigger_type: "keyword" | "first_inbound_message" | "manual";
   trigger_config: KeywordTriggerConfig | FirstInboundTriggerConfig | Record<string, unknown>;
   entry_node_id: string | null;
+  /** Number scope: false means it only runs on `whatsapp_config_ids`. */
+  applies_to_all_numbers?: boolean;
+  whatsapp_config_ids?: string[];
   fallback_policy: FlowFallbackPolicy;
   execution_count: number;
   last_executed_at: string | null;
@@ -342,6 +345,10 @@ export interface DispatchInboundInput {
   userId: string;
   contactId: string;
   conversationId: string;
+  /** Number this inbound message arrived on (filters number-scoped flows). */
+  whatsappConfigId?: string | null;
+  /** Optional welcome flow configured on the number settings for first inbound. */
+  welcomeFlowId?: string | null;
   message: ParsedInbound;
 }
 

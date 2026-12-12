@@ -8,3 +8,11 @@ export const accountRoleEnum = pgEnum("account_role_enum", [
 ]);
 
 export type AccountRoleDb = (typeof accountRoleEnum.enumValues)[number];
+
+export const numberRoleEnum = pgEnum("number_role_enum", [
+  "manager",
+  "agent",
+  "viewer",
+]);
+
+export type NumberRoleDb = (typeof numberRoleEnum.enumValues)[number];

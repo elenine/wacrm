@@ -2,7 +2,9 @@
 
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from "react";
 import { apiFetch } from "@/lib/api-client";
-import { useAuth } from "@/hooks/use-auth";
+import { hasMinClientNumberRole, useAuth } from "@/hooks/use-auth";
+import { useNumberScope } from "@/hooks/use-number-scope";
+import { NumberBadge, numberDisplayName } from "@/components/numbers/number-badge";
 import { usePresence } from "@/hooks/use-presence";
 import { useRealtimeContext } from "@/hooks/use-realtime-provider";
 import { fetchAccountMembers } from "@/lib/account/members";
@@ -20,7 +22,6 @@ import type {
   InteractiveMessagePayload,
   WhatsAppAccountSummary,
 } from "@/types";
-import { formatWhatsAppAccountLabel } from "@/lib/whatsapp/config-lookup";
 import {
   MessageSquare,
   ChevronDown,
@@ -31,6 +32,7 @@ import {
   RefreshCw,
   PanelRightOpen,
   PanelRightClose,
+  Eye,
 } from "lucide-react";
 import { format, isToday, isYesterday, differenceInHours } from "date-fns";
 import { useLocale, useTranslations } from "use-intl";
@@ -193,11 +195,13 @@ export function MessageThread({
   whatsappAccounts = [],
 }: MessageThreadProps) {
   const t = useTranslations("Inbox.messageThread");
+  const tNumbers = useTranslations("Numbers");
   const locale = useLocale();
   const tTimer = useTranslations("Inbox.sessionTimer");
   const tQuote = useTranslations("Inbox.replyQuote");
 
-  const { user, canSendMessages } = useAuth();
+  const { user, canSendMessages, numberRole } = useAuth();
+  const { numbers: scopedNumbers } = useNumberScope();
   const { getPresence, getRow, now } = usePresence();
   const { subscribe } = useRealtimeContext();
   const [loading, setLoading] = useState(false);
@@ -510,15 +514,21 @@ export function MessageThread({
   //
   // Guarding on hasUnread prevents the update loop: once unread_count
   // is 0 the condition is false, so no further PATCH is issued.
+  const canActOnConv = useMemo(() => {
+    if (!canSendMessages) return false;
+    if (!conversation?.whatsapp_config_id) return true;
+    return hasMinClientNumberRole(numberRole(conversation.whatsapp_config_id), "agent");
+  }, [canSendMessages, conversation?.whatsapp_config_id, numberRole]);
+
   useEffect(() => {
-    if (!conversationId || !hasUnread) return;
+    if (!conversationId || !hasUnread || !canActOnConv) return;
     apiFetch(`/api/conversations/${conversationId}`, {
       method: "PATCH",
       body: JSON.stringify({ unread_count: 0 }),
     }).catch((error) => {
       console.error("Failed to reset unread_count:", error);
     });
-  }, [conversationId, hasUnread]);
+  }, [conversationId, hasUnread, canActOnConv]);
 
   useEffect(() => {
     const onVisibilityChange = () => {
@@ -536,7 +546,7 @@ export function MessageThread({
   useEffect(() => {
     if (
       !conversationId ||
-      !canSendMessages ||
+      !canActOnConv ||
       !isTabVisible ||
       !latestUnreadCustomerWamid
     ) {
@@ -561,7 +571,7 @@ export function MessageThread({
           lastMarkedReadKeyRef.current = null;
         }
       });
-  }, [conversationId, canSendMessages, isTabVisible, latestUnreadCustomerWamid]);
+  }, [conversationId, canActOnConv, isTabVisible, latestUnreadCustomerWamid]);
 
   // Auto-scroll to bottom on new messages
   useLayoutEffect(() => {
@@ -1029,6 +1039,9 @@ export function MessageThread({
   const assignLabel = assignedAgentId
     ? (currentAssignee?.full_name ?? t("assigned"))
     : t("assign");
+  const headerChannel = activeChannel
+    ? (scopedNumbers.find((n) => n.id === activeChannel.id) ?? activeChannel)
+    : null;
 
   return (
     // `min-w-0` is load-bearing: the page already puts min-w-0 on the
@@ -1065,15 +1078,12 @@ export function MessageThread({
               {contactHandle(contact)}
             </p>
           </div>
-          {whatsappAccounts.length > 1 && activeChannel && (
-            <Badge
-              variant="outline"
-              className="hidden border-border text-[10px] text-muted-foreground sm:inline-flex"
-            >
-              {t("viaChannel", {
-                channel: formatWhatsAppAccountLabel(activeChannel),
-              })}
-            </Badge>
+          {whatsappAccounts.length > 1 && headerChannel && (
+            <NumberBadge
+              number={headerChannel}
+              size="xs"
+              className="hidden sm:inline-flex"
+            />
           )}
           {/* Session timer badge — hidden on the narrowest phones so
               the name + back arrow keep their room. */}
@@ -1139,95 +1149,115 @@ export function MessageThread({
             </button>
           )}
 
-          {/* Status dropdown */}
-          <DropdownMenu>
-            <DropdownMenuTrigger className={cn(
-                  "inline-flex items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
-                  currentStatus?.color ?? "text-muted-foreground"
-                )}>
-                {currentStatus ? t(`status${currentStatus.label}`) : t("status")}
-                <ChevronDown className="h-3 w-3" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              className="border-border bg-popover"
-            >
-              {STATUS_OPTIONS.map((opt) => (
-                <DropdownMenuItem
-                  key={opt.value}
-                  onClick={() => handleStatusChange(opt.value)}
-                  className={cn("text-sm", opt.color)}
+          {canActOnConv && (
+            <>
+              {/* Status dropdown */}
+              <DropdownMenu>
+                <DropdownMenuTrigger className={cn(
+                      "inline-flex items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
+                      currentStatus?.color ?? "text-muted-foreground"
+                    )}>
+                    {currentStatus ? t(`status${currentStatus.label}`) : t("status")}
+                    <ChevronDown className="h-3 w-3" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  className="border-border bg-popover"
                 >
-                  {t(`status${opt.label}`)}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-
-          {/* Assign dropdown */}
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              className={cn(
-                "inline-flex items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
-                assignedAgentId ? "text-primary" : "text-muted-foreground"
-              )}
-            >
-              <UserPlus className="h-3 w-3" />
-              <span className="hidden sm:inline">{assignLabel}</span>
-              <ChevronDown className="h-3 w-3" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              className="border-border bg-popover"
-            >
-              {profiles.length === 0 ? (
-                <DropdownMenuItem disabled className="text-sm text-muted-foreground">
-                  {t("noTeammates")}
-                </DropdownMenuItem>
-              ) : (
-                profiles.map((p) => {
-                  const isSelected = p.user_id === assignedAgentId;
-                  const presence = getPresence(p.user_id);
-                  return (
+                  {STATUS_OPTIONS.map((opt) => (
                     <DropdownMenuItem
-                      key={p.id ?? p.user_id}
-                      onClick={() => handleAssignChange(p.user_id)}
-                      className={cn(
-                        "text-sm",
-                        isSelected ? "text-primary" : "text-popover-foreground"
-                      )}
+                      key={opt.value}
+                      onClick={() => handleStatusChange(opt.value)}
+                      className={cn("text-sm", opt.color)}
                     >
-                      <PresenceDot
-                        status={presence}
-                        label={presenceLabel(
-                          presence,
-                          getRow(p.user_id)?.last_seen_at ?? null,
-                          now
-                        )}
-                        className="mr-2"
-                      />
-                      <span className="flex-1">
-                        {p.full_name}
-                        {p.user_id === user?.id ? t("me") : ""}
-                      </span>
-                      {isSelected && <Check className="ml-2 h-3 w-3" />}
+                      {t(`status${opt.label}`)}
                     </DropdownMenuItem>
-                  );
-                })
-              )}
-              {assignedAgentId && (
-                <>
-                  <DropdownMenuSeparator className="bg-border" />
-                  <DropdownMenuItem
-                    onClick={() => handleAssignChange(null)}
-                    className="text-sm text-muted-foreground"
-                  >
-                    {t("unassign")}
-                  </DropdownMenuItem>
-                </>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              {/* Assign dropdown */}
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  className={cn(
+                    "inline-flex items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
+                    assignedAgentId ? "text-primary" : "text-muted-foreground"
+                  )}
+                >
+                  <UserPlus className="h-3 w-3" />
+                  <span className="hidden sm:inline">{assignLabel}</span>
+                  <ChevronDown className="h-3 w-3" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  className="border-border bg-popover"
+                >
+                  {(() => {
+                    const cfgId = conversation.whatsapp_config_id;
+                    const eligibleProfiles = cfgId
+                      ? profiles.filter(
+                          (p) =>
+                            p.workspace_role === "owner" ||
+                            p.workspace_role === "admin" ||
+                            p.number_access?.some(
+                              (g) =>
+                                g.whatsapp_config_id === cfgId &&
+                                (g.role === "agent" || g.role === "manager"),
+                            ),
+                        )
+                      : profiles;
+                    if (eligibleProfiles.length === 0) {
+                      return (
+                        <DropdownMenuItem disabled className="text-sm text-muted-foreground">
+                          {t("noTeammates")}
+                        </DropdownMenuItem>
+                      );
+                    }
+                    return eligibleProfiles.map((p) => {
+                      const isSelected = p.user_id === assignedAgentId;
+                      const presence = getPresence(p.user_id);
+                      return (
+                        <DropdownMenuItem
+                          key={p.id ?? p.user_id}
+                          onClick={() => handleAssignChange(p.user_id)}
+                          className={cn(
+                            "text-sm",
+                            isSelected ? "text-primary" : "text-popover-foreground"
+                          )}
+                        >
+                          <PresenceDot
+                            status={presence}
+                            label={presenceLabel(
+                              presence,
+                              getRow(p.user_id)?.last_seen_at ?? null,
+                              now
+                            )}
+                            className="mr-2"
+                          />
+                          <span className="flex-1">
+                            {p.full_name}
+                            {p.user_id === user?.id ? t("me") : ""}
+                          </span>
+                          {isSelected && <Check className="ml-2 h-3 w-3" />}
+                        </DropdownMenuItem>
+                      );
+                    });
+                  })()}
+                  {assignedAgentId && (
+                    <>
+                      <DropdownMenuSeparator className="bg-border" />
+                      <DropdownMenuItem
+                        onClick={() => handleAssignChange(null)}
+                        className="text-sm text-muted-foreground"
+                      >
+                        {t("unassign")}
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          )}
         </div>
       </div>
 
@@ -1319,33 +1349,46 @@ export function MessageThread({
         )}
       </div>
 
-      {/* AI auto-reply banner — take over an active bot, or resume it
-          after a handoff. Renders nothing unless the account has
-          auto-reply configured. */}
-      <AiThreadBanner
-        conversationId={conversation.id}
-        disabled={conversation.ai_autoreply_disabled ?? false}
-        handoffSummary={conversation.ai_handoff_summary}
-        assignedAgentId={assignedAgentId}
-        currentUserId={user?.id}
-        onChange={(patch) => {
-          if ("assigned_agent_id" in patch) {
-            onAssignChange(conversation.id, patch.assigned_agent_id ?? null);
-          }
-        }}
-      />
+      {canActOnConv ? (
+        <>
+          {/* AI auto-reply banner — take over an active bot, or resume it
+              after a handoff. Renders nothing unless the account has
+              auto-reply configured. */}
+          <AiThreadBanner
+            conversationId={conversation.id}
+            disabled={conversation.ai_autoreply_disabled ?? false}
+            handoffSummary={conversation.ai_handoff_summary}
+            assignedAgentId={assignedAgentId}
+            currentUserId={user?.id}
+            onChange={(patch) => {
+              if ("assigned_agent_id" in patch) {
+                onAssignChange(conversation.id, patch.assigned_agent_id ?? null);
+              }
+            }}
+          />
 
-      {/* Composer */}
-      <MessageComposer
-        conversationId={conversation.id}
-        sessionExpired={sessionInfo.expired}
-        onSend={handleSend}
-        onSendMedia={handleSendMedia}
-        onSendInteractive={handleSendInteractive}
-        onOpenTemplates={handleOpenTemplates}
-        replyTo={replyTo}
-        onClearReply={() => setReplyDraft(null)}
-      />
+          {/* Composer */}
+          <MessageComposer
+            conversationId={conversation.id}
+            sessionExpired={sessionInfo.expired}
+            onSend={handleSend}
+            onSendMedia={handleSendMedia}
+            onSendInteractive={handleSendInteractive}
+            onOpenTemplates={handleOpenTemplates}
+            replyTo={replyTo}
+            onClearReply={() => setReplyDraft(null)}
+          />
+        </>
+      ) : (
+        <div className="flex items-center justify-center gap-2 border-t border-border bg-muted/60 px-4 py-3 text-xs text-muted-foreground">
+          <Eye className="h-3.5 w-3.5 shrink-0" />
+          <span>
+            {tNumbers("readOnlyViewer", {
+              name: numberDisplayName(activeChannel),
+            })}
+          </span>
+        </div>
+      )}
 
       <TemplatePicker
         open={templateModalOpen}

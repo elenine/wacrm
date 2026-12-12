@@ -1,9 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { and, count, desc, eq, inArray, isNull } from "drizzle-orm";
-import { contacts, notifications, profiles } from "@/db/schema";
+import { and, count, desc, eq, inArray, isNull, or, type SQL } from "drizzle-orm";
+import { contacts, conversations, notifications, profiles } from "@/db/schema";
 import { serializeNotification } from "@/db/serializers";
 import { isUuid } from "@/lib/api/v1/pagination";
 import { getCurrentAccount, toErrorResponse } from "@/lib/auth/account";
+import {
+  configFilterSql,
+  loadNumberAccess,
+  readRequestedScope,
+  resolveScope,
+} from "@/lib/auth/number-access";
 import { publishRealtimeEvent } from "@/lib/realtime/publish";
 
 const DEFAULT_LIMIT = 100;
@@ -18,6 +24,33 @@ export const Route = createFileRoute("/api/notifications")({
           const url = new URL(request.url);
           const countOnly = url.searchParams.get("countOnly");
 
+          // Only notifications about conversations on numbers in scope
+          // (those without a conversation stay visible).
+          const access = await loadNumberAccess(ctx);
+          const scope = resolveScope(access, readRequestedScope(request));
+          const numberFilter = configFilterSql(
+            conversations.whatsappConfigId,
+            access,
+            scope,
+          );
+          const scopeClause: SQL | undefined = numberFilter
+            ? or(
+                isNull(notifications.conversationId),
+                inArray(
+                  notifications.conversationId,
+                  ctx.db
+                    .select({ id: conversations.id })
+                    .from(conversations)
+                    .where(
+                      and(
+                        eq(conversations.accountId, ctx.accountId),
+                        numberFilter,
+                      ),
+                    ),
+                ),
+              )
+            : undefined;
+
           if (countOnly === "1" || countOnly === "true") {
             const [row] = await ctx.db
               .select({ total: count() })
@@ -27,6 +60,7 @@ export const Route = createFileRoute("/api/notifications")({
                   eq(notifications.accountId, ctx.accountId),
                   eq(notifications.userId, ctx.userId),
                   isNull(notifications.readAt),
+                  scopeClause,
                 ),
               );
             return Response.json({ count: Number(row?.total ?? 0) });
@@ -51,6 +85,7 @@ export const Route = createFileRoute("/api/notifications")({
               and(
                 eq(notifications.accountId, ctx.accountId),
                 eq(notifications.userId, ctx.userId),
+                scopeClause,
               ),
             )
             .orderBy(desc(notifications.createdAt))

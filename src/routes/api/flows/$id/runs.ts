@@ -1,8 +1,20 @@
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { createFileRoute } from "@tanstack/react-router";
-import { contacts, flowRunEvents, flowRuns, flows } from "@/db/schema";
+import {
+  contacts,
+  conversations,
+  flowRunEvents,
+  flowRuns,
+  flows,
+} from "@/db/schema";
 import { isUuid } from "@/lib/api/v1/pagination";
 import { getCurrentAccount, toErrorResponse } from "@/lib/auth/account";
+import {
+  configFilterSql,
+  loadNumberAccess,
+  resolveScope,
+} from "@/lib/auth/number-access";
+import { canViewRunsOn } from "@/lib/numbers/runs-on";
 import { getT } from "@/lib/i18n/translate";
 
 const t = getT("Api");
@@ -12,7 +24,8 @@ export const Route = createFileRoute("/api/flows/$id/runs")({
     handlers: {
       GET: async ({ request, params }) => {
         try {
-          const { db, accountId } = await getCurrentAccount(request);
+          const ctx = await getCurrentAccount(request);
+          const { db, accountId } = ctx;
           const { id } = params;
           if (!isUuid(id)) {
             return Response.json(
@@ -22,12 +35,24 @@ export const Route = createFileRoute("/api/flows/$id/runs")({
           }
 
           const [flow] = await db
-            .select({ id: flows.id, name: flows.name })
+            .select({
+              id: flows.id,
+              name: flows.name,
+              appliesToAllNumbers: flows.appliesToAllNumbers,
+              whatsappConfigIds: flows.whatsappConfigIds,
+            })
             .from(flows)
             .where(and(eq(flows.id, id), eq(flows.accountId, accountId)))
             .limit(1);
 
-          if (!flow) {
+          const access = await loadNumberAccess(ctx);
+          if (
+            !flow ||
+            !canViewRunsOn(access, {
+              applies_to_all_numbers: flow.appliesToAllNumbers,
+              whatsapp_config_ids: flow.whatsappConfigIds,
+            })
+          ) {
             return Response.json(
               { error: t("common.notFound") },
               { status: 404 },
@@ -51,7 +76,22 @@ export const Route = createFileRoute("/api/flows/$id/runs")({
             })
             .from(flowRuns)
             .leftJoin(contacts, eq(contacts.id, flowRuns.contactId))
-            .where(and(eq(flowRuns.flowId, id), eq(flowRuns.accountId, accountId)))
+            .leftJoin(
+              conversations,
+              eq(conversations.id, flowRuns.conversationId),
+            )
+            .where(
+              and(
+                eq(flowRuns.flowId, id),
+                eq(flowRuns.accountId, accountId),
+                // Only runs on conversations of numbers the caller can see.
+                configFilterSql(
+                  conversations.whatsappConfigId,
+                  access,
+                  resolveScope(access, null),
+                ),
+              ),
+            )
             .orderBy(desc(flowRuns.startedAt))
             .limit(50);
 

@@ -264,4 +264,75 @@ describe("AccountRealtimeHub", () => {
     expect(broken.closedWith).toEqual([{ code: 1011, reason: "Send failed" }]);
     expect(healthy.sent).toHaveLength(1);
   });
+
+  it("filters number-scoped events to admins and permitted sockets", async () => {
+    const state = makeFakeState();
+    const hub = new AccountRealtimeHub(state as never, {} as never);
+
+    await hub.fetch(
+      new Request("https://hub.internal/ws", {
+        headers: {
+          upgrade: "websocket",
+          "x-wacrm-user-id": "admin-1",
+          "x-wacrm-account-id": "acct-1",
+          "x-wacrm-admin": "1",
+          "x-wacrm-numbers": "cfg-1,cfg-2",
+        },
+      }),
+    );
+    await hub.fetch(
+      new Request("https://hub.internal/ws", {
+        headers: {
+          upgrade: "websocket",
+          "x-wacrm-user-id": "agent-1",
+          "x-wacrm-account-id": "acct-1",
+          "x-wacrm-admin": "0",
+          "x-wacrm-numbers": "cfg-1",
+        },
+      }),
+    );
+    await hub.fetch(
+      new Request("https://hub.internal/ws", {
+        headers: {
+          upgrade: "websocket",
+          "x-wacrm-user-id": "agent-2",
+          "x-wacrm-account-id": "acct-1",
+          "x-wacrm-admin": "0",
+          "x-wacrm-numbers": "cfg-2",
+        },
+      }),
+    );
+
+    const cfg1Event: RealtimeBroadcastEvent = {
+      table: "messages",
+      eventType: "INSERT",
+      whatsappConfigId: "cfg-1",
+      new: { id: "msg-1" },
+      old: {},
+    };
+    expect(await hub.publish(cfg1Event)).toBe(2);
+    expect(state.sockets[0].ws.sent).toHaveLength(1);
+    expect(state.sockets[1].ws.sent).toHaveLength(1);
+    expect(state.sockets[2].ws.sent).toHaveLength(0);
+
+    const nullConfigEvent: RealtimeBroadcastEvent = {
+      table: "conversations",
+      eventType: "UPDATE",
+      whatsappConfigId: null,
+      new: { id: "conv-unknown" },
+      old: {},
+    };
+    expect(await hub.publish(nullConfigEvent)).toBe(1);
+    expect(state.sockets[0].ws.sent).toHaveLength(2);
+    expect(state.sockets[1].ws.sent).toHaveLength(1);
+    expect(state.sockets[2].ws.sent).toHaveLength(0);
+
+    const unscopedEvent: RealtimeBroadcastEvent = {
+      table: "member_presence",
+      eventType: "UPDATE",
+      new: { user_id: "agent-1" },
+      old: {},
+    };
+    expect(await hub.publish(unscopedEvent)).toBe(3);
+  });
 });

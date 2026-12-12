@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>12 Restricted user states</title>
+<link rel="stylesheet" href="assets/wireframe.css">
+<style>
+  .fr aside.sidebar { height: 580px; width: 200px; }
+  .fr .sb-nav a { padding: 5px 8px; }
+  .mini { flex: 1; min-width: 0; display: flex; flex-direction: column; height: 580px; }
+  .mini .list { padding: 10px; overflow: auto; flex: 1; } .mini .conv { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 6px; }
+  .frames { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 1250px) { .frames { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body data-title="12 · Restricted user states" data-viewas="none">
+<div id="wfbar"></div>
+<div class="content" style="max-width:1280px;margin:0 auto">
+  <div class="page-head"><div><h1>Same app, three people</h1><p>What each role actually gets. All three frames show the Inbox.</p></div></div>
+
+  <div class="frames fr">
+    <div class="col">
+      <div class="frame"><div class="frame-cap">Nimal — Owner · all numbers</div>
+        <div class="shell framed">
+          <aside data-sidebar data-view="admin" data-active="inbox"></aside>
+          <div class="mini"><div class="topbar" style="height:44px;padding:0 12px"><b>Inbox</b><span class="badge"><span class="nbdot c-all"></span>All my numbers (3)</span></div>
+            <div class="list">
+              <div class="conv sales"><span class="avatar sm">CW</span><div class="grow"><b>Chamara W.</b><div class="prev">Price for 5kg pack?</div></div><span class="badge sales"><span class="nbdot c-sales"></span>Sales</span></div>
+              <div class="conv support"><span class="avatar sm">SG</span><div class="grow"><b>Sanduni G.</b><div class="prev">Device won't turn on</div></div><span class="badge support"><span class="nbdot c-support"></span>Support</span></div>
+              <div class="conv kandy"><span class="avatar sm">PN</span><div class="grow"><b>Priya N.</b><div class="prev">Poya day hours?</div></div><span class="badge kandy"><span class="nbdot c-kandy"></span>Kandy</span></div>
+            </div>
+            <div class="composer"><input class="input" placeholder="Reply…"><button class="btn primary sm">Send</button></div></div>
+        </div></div>
+      <div class="note" data-n="1">Sees everything, plus Settings → Numbers, Team members, AI provider.</div>
+    </div>
+
+    <div class="col">
+      <div class="frame"><div class="frame-cap">Kasun — Member · Agent on Sales only</div>
+        <div class="shell framed">
+          <aside data-sidebar data-view="agent" data-active="inbox"></aside>
+          <div class="mini"><div class="topbar" style="height:44px;padding:0 12px"><b>Inbox</b><span class="badge sales"><span class="nbdot c-sales"></span>Sales</span></div>
+            <div class="list">
+              <div class="conv sales"><span class="avatar sm">CW</span><div class="grow"><b>Chamara W.</b><div class="prev">Price for 5kg pack?</div></div></div>
+              <div class="conv sales"><span class="avatar sm">NP</span><div class="grow"><b>Nadeesha P.</b><div class="prev">Has order #2231 shipped?</div></div></div>
+              <div class="conv sales"><span class="avatar sm">TR</span><div class="grow"><b>Tharindu R.</b><div class="prev">Send the invoice again</div></div></div>
+              <div class="note" data-n="2" style="margin-top:8px">Support &amp; Kandy threads never reach this browser: not listed, not in realtime, not in search.</div>
+            </div>
+            <div class="composer"><input class="input" placeholder="Reply as Sales…"><button class="btn primary sm">Send</button></div></div>
+        </div></div>
+      <div class="note" data-n="3">No "All" option, no Manage numbers, no Team/Numbers settings. Contacts list shows only contacts with a Sales conversation.</div>
+    </div>
+
+    <div class="col">
+      <div class="frame"><div class="frame-cap">Dilani — Member · Viewer on Support + Kandy</div>
+        <div class="shell framed">
+          <aside data-sidebar data-view="viewer" data-active="inbox"></aside>
+          <div class="mini"><div class="topbar" style="height:44px;padding:0 12px"><b>Inbox</b><span class="badge"><span class="nbdot c-all"></span>All my numbers (2)</span></div>
+            <div class="list">
+              <div class="conv support"><span class="avatar sm">SG</span><div class="grow"><b>Sanduni G.</b><div class="prev">Device won't turn on</div></div><span class="badge support"><span class="nbdot c-support"></span>Support</span></div>
+              <div class="conv kandy"><span class="avatar sm">PN</span><div class="grow"><b>Priya N.</b><div class="prev">Poya day hours?</div></div><span class="badge kandy"><span class="nbdot c-kandy"></span>Kandy</span></div>
+              <div class="conv kandy"><span class="avatar sm">RD</span><div class="grow"><b>Roshan D.</b><div class="prev">Collect parcel tomorrow?</div></div><span class="badge kandy"><span class="nbdot c-kandy"></span>Kandy</span></div>
+            </div>
+            <div class="composer ro"><span>🔒</span><span class="grow dim small">Read-only on Support — you're a Viewer</span></div></div>
+        </div></div>
+      <div class="note" data-n="4">Can read both numbers; composer, assign, resolve, New chat, broadcasts and flows are disabled with a reason.</div>
+    </div>
+  </div>
+
+  <h2 class="mt2 mb">Edge states</h2>
+  <div class="grid2">
+    <div class="frame">
+      <div class="frame-cap">A · No WhatsApp numbers assigned yet</div>
+      <div class="shell framed">
+        <aside class="sidebar" id="nonum" style="height:380px;width:200px"></aside>
+        <div class="main"><div class="content"><div class="empty"><div class="big">📭</div><h3>No WhatsApp numbers assigned yet</h3><p class="mt">You have an account, but an admin hasn't given you access to any number.<br>Ask <b>Ayesha Fernando</b> or <b>Nimal Perera</b> to grant access.</p><p class="mt"><button class="btn">Copy request message</button> <button class="btn ghost">Sign out</button></p></div></div></div>
+      </div>
+    </div>
+    <div class="frame">
+      <div class="frame-cap">B · Deep link to a number you can't access — Kasun opens <span class="mono">/inbox?wa=support</span></div>
+      <div class="shell framed">
+        <aside data-sidebar data-view="agent" data-active="inbox" style="height:380px;width:200px"></aside>
+        <div class="main"><div class="content"><div class="empty"><div class="big">🚫</div><h3>You don't have access to this number</h3><p class="mt">The link points to a WhatsApp number that isn't on your account.<br>Your numbers: <span class="badge sales"><span class="nbdot c-sales"></span>Sales</span></p><p class="mt"><a class="btn primary" href="02-inbox.html">Go to my inbox</a></p></div>
+          <div class="note" data-n="5" style="margin-top:12px">Same page for "doesn't exist" and "not yours" (no information leak). API calls with that scope return <code>403</code>; realtime events for it are never delivered.</div></div></div>
+      </div>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note" data-n="6"><b>Access removed while logged in:</b> the realtime channel sends <code>numbers_access_changed</code>; the sidebar refreshes, an open thread on a removed number closes with a toast "Your access to Support was removed", and the scope falls back to the next allowed option.</div>
+    <div class="note" data-n="7"><b>Role downgraded while composing:</b> Send returns 403 and the composer switches to read-only; the draft stays in the box.</div>
+  </div>
+</div>
+<script src="assets/wireframe.js"></script>
+<script>
+  document.getElementById('nonum').innerHTML =
+    '<div class="sb-logo"><i>💬</i><span>wacrm</span></div>' +
+    '<div class="switcher-wrap"><button class="switcher static"><span class="avatar sm">–</span><span class="meta"><b>No numbers</b><span>Ask your admin</span></span></button></div>' +
+    '<div class="sb-nav"><a><span class="ic">⚙</span><span>Settings</span></a></div>';
+</script>
+</body>
+</html>

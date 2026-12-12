@@ -3,7 +3,10 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useTranslations } from "use-intl";
 
 import { useAuth } from "@/hooks/use-auth";
+import { useNumberScope } from "@/hooks/use-number-scope";
 import { useRealtime } from "@/hooks/use-realtime";
+import { ScopeGate } from "@/components/numbers/scope-gate";
+import { NumbersBreakdownCard } from "@/components/dashboard/numbers-breakdown-card";
 import { Button } from "@/components/ui/button";
 import { loadActivity } from "@/lib/dashboard/queries";
 import type { ActivityItem } from "@/lib/dashboard/types";
@@ -52,41 +55,52 @@ function DashboardPage() {
   const search = Route.useSearch();
   const range = parseOverviewRange(search.range);
   const { defaultCurrency, profile } = useAuth();
+  const { scope, numbers } = useNumberScope();
 
-  const [overview, setOverview] = useState<DashboardOverview | null>(null);
+  const [overview, setOverview] = useState<{
+    scope: string;
+    data: DashboardOverview;
+  } | null>(null);
   const [failed, setFailed] = useState(false);
   const [activity, setActivity] = useState<ActivityItem[] | null>(null);
   const [activityLoading, setActivityLoading] = useState(true);
   const [now, setNow] = useState(() => Date.now());
+  const [breakdownTick, setBreakdownTick] = useState(0);
   const requestRef = useRef(0);
   const debounceRef = useRef<number | null>(null);
 
-  const refresh = useCallback((days: OverviewRange) => {
-    const request = ++requestRef.current;
-    fetchDashboardOverview(days, browserTimeZone())
-      .then((data) => {
-        if (request !== requestRef.current) return;
-        setOverview(data);
-        setFailed(false);
-        setNow(Date.now());
-      })
-      .catch((err) => {
-        if (request !== requestRef.current) return;
-        console.error("[dashboard] overview failed:", err);
-        setFailed(true);
-      });
-  }, []);
+  const refresh = useCallback(
+    (days: OverviewRange) => {
+      const request = ++requestRef.current;
+      const targetScope = scope;
+      fetchDashboardOverview(days, browserTimeZone(), targetScope)
+        .then((data) => {
+          if (request !== requestRef.current) return;
+          setOverview({ scope: targetScope, data });
+          setFailed(false);
+          setNow(Date.now());
+          setBreakdownTick((n) => n + 1);
+        })
+        .catch((err) => {
+          if (request !== requestRef.current) return;
+          console.error("[dashboard] overview failed:", err);
+          setFailed(true);
+        });
+    },
+    [scope],
+  );
 
   useEffect(() => {
     refresh(range);
   }, [range, refresh]);
 
   useEffect(() => {
-    loadActivity(50)
+    setActivityLoading(true);
+    loadActivity(50, scope)
       .then(setActivity)
       .catch((err) => console.error("[dashboard] activity failed:", err))
       .finally(() => setActivityLoading(false));
-  }, []);
+  }, [scope]);
 
   useEffect(() => {
     const tick = window.setInterval(() => {
@@ -129,62 +143,73 @@ function DashboardPage() {
     [navigate],
   );
 
-  const data = overview?.days === range ? overview : null;
+  const data =
+    overview && overview.scope === scope && overview.data.days === range
+      ? overview.data
+      : null;
 
   const onlineCount = useMemo(
     () =>
-      (overview?.replies.team ?? []).filter(
+      (data?.replies.team ?? []).filter(
         (m) =>
           derivePresence(m.presence ?? undefined, m.lastSeenAt, now) ===
           "online",
       ).length,
-    [overview, now],
+    [data, now],
   );
 
   if (failed && !data) {
     return (
-      <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border py-16 text-center">
-        <p className="text-sm text-muted-foreground">{t("loadFailed")}</p>
-        <Button variant="outline" size="sm" onClick={() => refresh(range)}>
-          {t("retry")}
-        </Button>
-      </div>
+      <ScopeGate>
+        <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border py-16 text-center">
+          <p className="text-sm text-muted-foreground">{t("loadFailed")}</p>
+          <Button variant="outline" size="sm" onClick={() => refresh(range)}>
+            {t("retry")}
+          </Button>
+        </div>
+      </ScopeGate>
     );
   }
 
   return (
-    <div className="space-y-4">
-      <OverviewHeader
-        data={data}
-        now={now}
-        name={profile?.full_name ?? null}
-        range={range}
-        onRangeChange={handleRangeChange}
-      />
+    <ScopeGate>
+      <div className="space-y-4">
+        <OverviewHeader
+          data={data}
+          now={now}
+          name={profile?.full_name ?? null}
+          range={range}
+          onRangeChange={handleRangeChange}
+        />
 
-      {data && needsSetup(data.setup) ? (
-        <SetupChecklist setup={data.setup} />
-      ) : (
-        <>
-          <AttentionRow data={data} now={now} onlineCount={onlineCount} />
-          <KpiRow data={data} currency={defaultCurrency} />
+        {data && needsSetup(data.setup) ? (
+          <SetupChecklist setup={data.setup} />
+        ) : (
+          <>
+            <AttentionRow data={data} now={now} onlineCount={onlineCount} />
+            <KpiRow data={data} currency={defaultCurrency} />
 
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
-            <MessageVolumeCard data={data} />
-            <ReplyQueueCard data={data} now={now} />
-          </div>
+            {scope === "all" && numbers.length > 1 ? (
+              <NumbersBreakdownCard refreshKey={breakdownTick} />
+            ) : null}
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-3">
-            <PipelineCard data={data} currency={defaultCurrency} />
-            <TeamCard data={data} now={now} />
-            <div className="lg:col-span-2 2xl:col-span-1">
-              <CampaignsCard data={data} />
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
+              <MessageVolumeCard data={data} />
+              <ReplyQueueCard data={data} now={now} />
             </div>
-          </div>
 
-          <ActivityFeed items={activity} loading={activityLoading} />
-        </>
-      )}
-    </div>
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-3">
+              <PipelineCard data={data} currency={defaultCurrency} />
+              <TeamCard data={data} now={now} />
+              <div className="lg:col-span-2 2xl:col-span-1">
+                <CampaignsCard data={data} />
+              </div>
+            </div>
+
+            <ActivityFeed items={activity} loading={activityLoading} />
+          </>
+        )}
+      </div>
+    </ScopeGate>
   );
 }

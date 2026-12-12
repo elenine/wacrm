@@ -4,6 +4,8 @@ import type { RealtimeBroadcastEvent } from "./types";
 interface SocketAttachment {
   userId: string;
   accountId: string;
+  isAdmin: boolean;
+  numbers: string[];
   connectedAt: number;
 }
 
@@ -33,6 +35,13 @@ export class AccountRealtimeHub extends DurableObject<Env> {
       return new Response("Unauthorized", { status: 401 });
     }
 
+    const isAdmin = request.headers.get("x-wacrm-admin") === "1";
+    const rawNumbers = request.headers.get("x-wacrm-numbers") ?? "";
+    const numbers = rawNumbers
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
 
@@ -42,6 +51,8 @@ export class AccountRealtimeHub extends DurableObject<Env> {
     const attachment: SocketAttachment = {
       userId,
       accountId,
+      isAdmin,
+      numbers,
       connectedAt: Date.now(),
     };
     server.serializeAttachment(attachment);
@@ -67,6 +78,15 @@ export class AccountRealtimeHub extends DurableObject<Env> {
     let delivered = 0;
 
     for (const ws of sockets) {
+      if (event.whatsappConfigId !== undefined) {
+        const att = ws.deserializeAttachment() as Partial<SocketAttachment> | null;
+        const canSee =
+          att?.isAdmin === true ||
+          (event.whatsappConfigId !== null &&
+            Array.isArray(att?.numbers) &&
+            att.numbers.includes(event.whatsappConfigId));
+        if (!canSee) continue;
+      }
       try {
         ws.send(payload);
         delivered += 1;

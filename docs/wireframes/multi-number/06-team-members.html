@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>06 Team members</title>
+<link rel="stylesheet" href="assets/wireframe.css">
+</head>
+<body data-title="06 · Settings → Team members">
+<div id="wfbar"></div>
+<div class="shell">
+  <aside data-sidebar data-active="settings"></aside>
+  <div class="main">
+    <div class="topbar"><h2>Settings</h2><span class="badge"><span class="dim">Scope:</span> <b data-scope-label>All my numbers</b></span></div>
+    <div class="content flush">
+      <nav class="rail">
+        <a href="#">▦ Overview</a>
+        <div class="grp">Account</div><a href="#">Your profile</a><a href="#">Login &amp; security</a><a href="#">Appearance</a>
+        <div class="grp">Workspace</div>
+        <a class="only-admin" href="03-numbers-list.html">WhatsApp numbers</a><a href="#">Templates</a><a href="#">Quick replies</a><a href="#">Inbox</a><a href="#">Fields &amp; tags</a><a href="#">Deals &amp; currency</a>
+        <a class="active" href="06-team-members.html">Team members</a><a href="#">API keys</a>
+      </nav>
+      <div style="flex:1;overflow:auto;padding:20px">
+        <div class="page-head">
+          <div><h1>Team members</h1><p class="only-admin">Manage who can use this workspace and which WhatsApp numbers they can access.</p><p class="not-admin">You see colleagues who share at least one of your numbers. Emails and actions are admin-only.</p></div>
+          <a class="btn primary only-admin" href="07-add-user.html">＋ Add user</a>
+        </div>
+
+        <div class="card flat">
+          <table class="tbl">
+            <thead><tr><th>Member</th><th>Workspace role</th><th>Number access</th><th>Last active</th><th class="only-admin"></th></tr></thead>
+            <tbody>
+              <tr><td><div class="row"><span class="avatar">NP</span><div><b>Nimal Perera</b><div class="xs dim only-admin">nimal@lankatraders.lk</div></div></div></td><td><span class="chip owner">Owner</span></td><td><span class="badge">All numbers</span></td><td class="dim">Online</td><td class="only-admin"><span class="dim xs">Owner can't be edited</span></td></tr>
+              <tr><td><div class="row"><span class="avatar">AF</span><div><b>Ayesha Fernando</b><div class="xs dim only-admin">ayesha@lankatraders.lk</div></div></div></td><td><span class="chip admin">Admin</span></td><td><span class="badge">All numbers</span></td><td class="dim">12 min ago</td><td class="only-admin"><button class="btn sm" data-toggle="editacc">Edit access</button></td></tr>
+              <tr data-auth-only data-num="sales"><td><div class="row"><span class="avatar">KS</span><div><b>Kasun Silva</b><div class="xs dim only-admin">kasun@lankatraders.lk</div></div></div></td><td>Member</td><td><div class="row wrap"><span class="badge sales"><span class="nbdot c-sales"></span>Sales · Agent</span></div></td><td class="dim">Online</td><td class="only-admin"><button class="btn sm" data-toggle="editacc">Edit access</button></td></tr>
+              <tr data-auth-only data-num="sales"><td><div class="row"><span class="avatar">RB</span><div><b>Ruwan Bandara</b><div class="xs dim only-admin">ruwan@lankatraders.lk</div></div></div></td><td>Member</td><td><div class="row wrap"><span class="badge sales"><span class="nbdot c-sales"></span>Sales · Manager</span><span class="badge support"><span class="nbdot c-support"></span>Support · Agent</span></div></td><td class="dim">3 h ago</td><td class="only-admin"><button class="btn sm" data-toggle="editacc">Edit access</button></td></tr>
+              <tr data-auth-only data-num="support"><td><div class="row"><span class="avatar">DJ</span><div><b>Dilani Jayasinghe</b><div class="xs dim only-admin">dilani@lankatraders.lk</div></div></div></td><td>Member</td><td><div class="row wrap"><span class="badge support"><span class="nbdot c-support"></span>Support · Viewer</span><span class="badge kandy"><span class="nbdot c-kandy"></span>Kandy Branch · Viewer</span></div></td><td class="dim">Yesterday</td><td class="only-admin"><button class="btn sm" data-toggle="editacc">Edit access</button></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="note mt" data-n="1">Non-admin members only see rows for people who share one of their numbers (rows are filtered by the viewer's allowed numbers).</div>
+
+        <div class="only-admin">
+          <h2 class="mt2 mb">Pending invitations</h2>
+          <div class="card flat">
+            <table class="tbl"><thead><tr><th>Label</th><th>Role</th><th>Preset number access</th><th>Expires</th><th></th></tr></thead>
+              <tbody><tr><td><b>Front desk</b><div class="xs dim">link created by Ayesha</div></td><td>Member</td><td><span class="badge kandy"><span class="nbdot c-kandy"></span>Kandy Branch · Agent</span></td><td>in 6 days</td><td><div class="row"><button class="btn sm" data-copy>Copy link</button><button class="btn sm ghost">Edit access</button><button class="btn sm danger">Revoke</button></div></td></tr></tbody></table>
+          </div>
+          <div class="note mt" data-n="2">Invitations carry their number access with them. When the invite is redeemed the grants are applied atomically; revoked invites grant nothing.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Edit access drawer -->
+<div class="drawer hidden" id="editacc">
+  <div class="dh"><div class="row"><span class="avatar lg">KS</span><div><b>Kasun Silva</b><div class="xs dim">kasun@lankatraders.lk</div></div></div><button class="btn ghost sm" data-close="editacc">✕</button></div>
+  <div class="db">
+    <div class="field"><label class="lbl">Workspace role</label>
+      <div class="seg"><span>Admin</span><span class="on">Member</span></div>
+      <div class="hint">Admins automatically get every number and can manage the workspace. Members choose per-number access below.</div></div>
+    <h4 class="mt2">Number access</h4>
+    <div class="card flat mt">
+      <table class="tbl matrix">
+        <thead><tr><th>Number</th><th>None</th><th>Viewer</th><th>Agent</th><th>Manager</th></tr></thead>
+        <tbody>
+          <tr><td><span class="badge sales"><span class="nbdot c-sales"></span>Sales</span></td><td><input type="radio" name="d1"></td><td><input type="radio" name="d1"></td><td><input type="radio" name="d1" checked></td><td><input type="radio" name="d1"></td></tr>
+          <tr><td><span class="badge support"><span class="nbdot c-support"></span>Support</span></td><td><input type="radio" name="d2" checked></td><td><input type="radio" name="d2"></td><td><input type="radio" name="d2"></td><td><input type="radio" name="d2"></td></tr>
+          <tr><td><span class="badge kandy"><span class="nbdot c-kandy"></span>Kandy Branch</span></td><td><input type="radio" name="d3" checked></td><td><input type="radio" name="d3"></td><td><input type="radio" name="d3"></td><td><input type="radio" name="d3"></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="banner warn mt"><b>!</b> Members need at least one number. Saving with all "None" is blocked.</div>
+    <div class="note mt" data-n="3">Changes apply immediately: open sessions get a realtime "access changed" event, the sidebar updates and any open thread on a removed number closes.</div>
+  </div>
+  <div class="df"><button class="btn" data-close="editacc">Cancel</button><button class="btn primary">Save access</button></div>
+</div>
+<script src="assets/wireframe.js"></script>
+</body>
+</html>

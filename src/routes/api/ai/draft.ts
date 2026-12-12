@@ -1,13 +1,15 @@
 import { and, eq } from "drizzle-orm";
 import { createFileRoute } from "@tanstack/react-router";
-import { contacts, conversations } from "@/db/schema";
-import { requireRole, toErrorResponse } from "@/lib/auth/account";
+import { contacts } from "@/db/schema";
+import { getCurrentAccount, toErrorResponse } from "@/lib/auth/account";
+import { requireConversationAccess } from "@/lib/auth/number-access";
 import {
   checkRateLimit,
   rateLimitResponse,
   RATE_LIMITS,
 } from "@/lib/rate-limit";
 import { loadAiConfig } from "@/lib/ai/config";
+import { loadNumberAgent, mergeNumberAgent } from "@/lib/ai/number-agent";
 import { buildConversationContext } from "@/lib/ai/context";
 import { retrieveKnowledge } from "@/lib/ai/knowledge";
 import { generateReply } from "@/lib/ai/generate";
@@ -27,7 +29,8 @@ export const Route = createFileRoute("/api/ai/draft")({
     handlers: {
       POST: async ({ request }) => {
         try {
-          const { db, accountId, userId } = await requireRole(request, "agent");
+          const ctx = await getCurrentAccount(request);
+          const { db, accountId, userId } = ctx;
 
           const userLimit = checkRateLimit(
             `ai-draft:${userId}`,
@@ -62,34 +65,33 @@ export const Route = createFileRoute("/api/ai/draft")({
             );
           }
 
-          const [conversation] = await db
-            .select({
-              id: conversations.id,
-              contactId: conversations.contactId,
-            })
-            .from(conversations)
-            .where(
-              and(
-                eq(conversations.id, conversationId),
-                eq(conversations.accountId, accountId),
-              ),
-            )
-            .limit(1);
+          const convAccess = await requireConversationAccess(
+            ctx,
+            conversationId,
+            "agent",
+          );
+          const targetConfigId =
+            convAccess.whatsappConfigId ?? convAccess.access.defaultConfigId;
 
-          if (!conversation) {
-            return Response.json(
-              { error: t("common.conversationNotFound") },
-              { status: 404 },
-            );
-          }
-
-          const config = await loadAiConfig(db, accountId).catch((err) => {
+          const baseConfig = await loadAiConfig(db, accountId).catch((err) => {
             console.error("[ai/draft] loadAiConfig error:", err);
             throw new AiError(t("ai.storedKeyUndecryptable"), {
               code: "key_decrypt_failed",
               status: 400,
             });
           });
+          if (!baseConfig) {
+            return Response.json(
+              {
+                error: t("ai.notConfigured"),
+                code: "ai_not_configured",
+              },
+              { status: 400 },
+            );
+          }
+
+          const numberAgent = await loadNumberAgent(db, targetConfigId);
+          const config = mergeNumberAgent(baseConfig, numberAgent);
           if (!config) {
             return Response.json(
               {
@@ -116,16 +118,18 @@ export const Route = createFileRoute("/api/ai/draft")({
             accountId,
             config,
             latestUserMessage(messages),
+            5,
+            targetConfigId,
           );
 
           let preferredLanguage = null;
-          if (conversation.contactId) {
+          if (convAccess.contactId) {
             const [contact] = await db
               .select({ preferredLanguage: contacts.preferredLanguage })
               .from(contacts)
               .where(
                 and(
-                  eq(contacts.id, conversation.contactId),
+                  eq(contacts.id, convAccess.contactId),
                   eq(contacts.accountId, accountId),
                 ),
               )

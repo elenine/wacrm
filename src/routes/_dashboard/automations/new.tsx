@@ -1,5 +1,9 @@
 import { useMemo } from "react";
 import { createFileRoute } from "@tanstack/react-router";
+import { useAuth } from "@/hooks/use-auth";
+import { useNumberScope } from "@/hooks/use-number-scope";
+import { ScopeGate } from "@/components/numbers/scope-gate";
+import { defaultRunsOnForScope } from "@/components/numbers/runs-on-picker";
 
 import {
   AutomationBuilder,
@@ -25,12 +29,19 @@ export const Route = createFileRoute("/_dashboard/automations/new")({
 
 function NewAutomationPage() {
   const { template: rawTemplate } = Route.useSearch();
+  const { isWorkspaceAdmin, numbers } = useAuth();
+  const { selectedNumber } = useNumberScope();
   const template =
     rawTemplate && rawTemplate in AUTOMATION_TEMPLATES
       ? (rawTemplate as TemplateSlug)
       : null;
 
   const initial: BuilderInitial = useMemo(() => {
+    const runsOn = defaultRunsOnForScope(
+      isWorkspaceAdmin,
+      selectedNumber?.id,
+      numbers,
+    );
     if (template && AUTOMATION_TEMPLATES[template]) {
       const tpl = AUTOMATION_TEMPLATES[template];
       const steps = expandFromSeeds(
@@ -51,6 +62,7 @@ function NewAutomationPage() {
         trigger_type: tpl.trigger_type,
         trigger_config: tpl.trigger_config as Record<string, unknown>,
         is_active: false,
+        ...runsOn,
         steps,
       };
     }
@@ -60,11 +72,16 @@ function NewAutomationPage() {
       trigger_type: "new_message_received" as AutomationTriggerType,
       trigger_config: {},
       is_active: false,
+      ...runsOn,
       steps: [],
     };
-  }, [template]);
+  }, [template, isWorkspaceAdmin, selectedNumber?.id, numbers]);
 
-  return <AutomationBuilder initial={initial} />;
+  return (
+    <ScopeGate>
+      <AutomationBuilder initial={initial} />
+    </ScopeGate>
+  );
 }
 
 interface SeedRow {

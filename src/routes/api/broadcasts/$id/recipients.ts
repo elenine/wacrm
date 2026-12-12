@@ -4,6 +4,7 @@ import { broadcastRecipients, broadcasts, contacts } from "@/db/schema";
 import { serializeBroadcastRecipient, serializeContact } from "@/db/serializers";
 import { isUuid } from "@/lib/api/v1/pagination";
 import { requireRole, toErrorResponse } from "@/lib/auth/account";
+import { requireBroadcastAccess } from "@/lib/auth/number-access";
 
 const VALID_RECIPIENT_STATUSES = new Set([
   "pending",
@@ -20,6 +21,7 @@ export const Route = createFileRoute("/api/broadcasts/$id/recipients")({
       POST: async ({ request, params }) => {
         try {
           const ctx = await requireRole(request, "agent");
+          await requireBroadcastAccess(ctx, params.id, "agent");
           if (!isUuid(params.id)) {
             return Response.json({ error: "Invalid broadcast id" }, { status: 400 });
           }
@@ -121,6 +123,7 @@ export const Route = createFileRoute("/api/broadcasts/$id/recipients")({
       PATCH: async ({ request, params }) => {
         try {
           const ctx = await requireRole(request, "agent");
+          await requireBroadcastAccess(ctx, params.id, "agent");
           if (!isUuid(params.id)) {
             return Response.json({ error: "Invalid broadcast id" }, { status: 400 });
           }

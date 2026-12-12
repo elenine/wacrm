@@ -79,6 +79,17 @@ export interface AccountMember {
   avatar_url: string | null;
   role: AccountRole;
   joined_at: string;
+  /** owner | admin | member — members get per-number grants. */
+  workspace_role?: "owner" | "admin" | "member";
+  /** Per-number grants (empty for owner/admin = all numbers). */
+  number_access?: NumberAccessGrant[];
+}
+
+export type NumberRole = "manager" | "agent" | "viewer";
+
+export interface NumberAccessGrant {
+  whatsapp_config_id: string;
+  role: NumberRole;
 }
 
 /**
@@ -94,6 +105,7 @@ export interface AccountInvitation {
   role: Exclude<AccountRole, "owner">;
   created_by_user_id: string | null;
   label: string | null;
+  number_access?: NumberAccessGrant[];
   created_at: string;
   expires_at: string;
   accepted_at: string | null;
@@ -693,6 +705,9 @@ export interface Automation {
   trigger_type: AutomationTriggerType;
   trigger_config: AutomationTriggerConfig;
   is_active: boolean;
+  /** Number scope — false means it only runs on `whatsapp_config_ids`. */
+  applies_to_all_numbers?: boolean;
+  whatsapp_config_ids?: string[];
   execution_count: number;
   last_executed_at?: string | null;
   created_at: string;

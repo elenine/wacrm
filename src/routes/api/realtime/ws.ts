@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { getCurrentAccount, toErrorResponse } from "@/lib/auth/account";
+import { allowedConfigIds, loadNumberAccess } from "@/lib/auth/number-access";
 import { getRealtimeHubNamespace } from "@/lib/env";
 
 export const Route = createFileRoute("/api/realtime/ws")({
@@ -21,10 +22,13 @@ export const Route = createFileRoute("/api/realtime/ws")({
             );
           }
 
+          const access = await loadNumberAccess(ctx);
           const stub = ns.getByName(ctx.accountId);
           const headers = new Headers(request.headers);
           headers.set("x-wacrm-user-id", ctx.userId);
           headers.set("x-wacrm-account-id", ctx.accountId);
+          headers.set("x-wacrm-admin", access.isAdmin ? "1" : "0");
+          headers.set("x-wacrm-numbers", allowedConfigIds(access).join(","));
 
           return await stub.fetch(new Request(request, { headers }));
         } catch (err) {

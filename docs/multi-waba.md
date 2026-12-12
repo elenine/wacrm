@@ -18,12 +18,14 @@ app secrets. This page walks through the three setups.
 
 ## Multiple WhatsApp numbers in one workspace
 
-A single wacrm workspace (`accounts` row) can connect **multiple WhatsApp numbers and WABAs** directly in **Settings → WhatsApp connection** via **Add WhatsApp Account**:
+A single wacrm workspace (`accounts` row) can connect **multiple WhatsApp numbers and WABAs** directly in **Settings → Numbers** (wizard + per-number settings):
 
-* **Unified inbox:** Each conversation is bound to the `whatsapp_config_id` that received or initiated it, so the same contact can hold separate channel threads side by side, with channel badges, a channel filter, and a **New Chat** picker.
-* **Default number:** One number per workspace is marked **Default** (used as the fallback when no channel is specified, e.g. from the Public API without `whatsapp_config_id`).
-* **Templates & broadcasts:** Templates are scoped per WABA (`message_templates.waba_id`), and the Broadcast wizard / Template Manager let you choose which connected WhatsApp account to sync, submit, or send from.
-* **Automations, Flows & AI:** Outbound steps and auto-replies reply on the conversation's own `whatsapp_config_id`.
+* **Named, colour-coded channels:** Each `whatsapp_config` row has a human label, display phone number, colour accent, and per-number configuration (`whatsapp_number_settings`) covering business hours & away messages, reply-time SLA target, inbound auto-assignment (`manual`, `round_robin`, `least_busy`), and a welcome message or welcome flow (`welcome_flow_id`).
+* **Sidebar number switcher (`?wa=<id>`):** Switches the active workspace scope across Dashboard (including the multi-number breakdown card), Inbox, Flows, Automations, Broadcasts, Templates, Notifications, and AI Agents. Choosing **All my numbers** shows a colour-badged unified view across every authorized number.
+* **Per-user, per-number RBAC (`whatsapp_number_members`):** Workspace `owner` and `admin` roles access all numbers implicitly. Non-admin teammates receive explicit per-number roles (`manager`, `agent`, or `viewer`) configured in **Settings → Members**, **Settings → Numbers → [Number] → Access**, invite links, or `pnpm register-user` (which grants matching `agent`/`viewer` access rows when joining an account). Admins can also create users directly with a temporary password (`must_change_password = true`).
+* **Unified inbox & scoped New Chat:** Each conversation stays bound to the `whatsapp_config_id` that received or initiated it. Agents can reply/assign on numbers where they hold `agent` or `manager`, while `viewer` users see a read-only banner.
+* **Templates & broadcasts:** Templates are scoped per WABA (`message_templates.waba_id`). Broadcasts filter channels by `agent+` permission and templates by the chosen number's WABA.
+* **Automations, Flows & AI:** Flows and Automations use `RunsOn` scoping (`applies_to_all_numbers` or explicit `whatsapp_config_ids` managed by the author), with keyword-conflict warnings on activation when active flows overlap on the same number. Per-number AI agent settings (`ai_number_agents`) and knowledge documents (`ai_knowledge_documents.whatsapp_config_id`) let managers tailor prompts, auto-reply limits, handoff targets, and playground tests per number while sharing the workspace provider key.
 
 Meta signs every webhook delivery with the secret of the App the WABA
 is subscribed to. wacrm checks that signature against

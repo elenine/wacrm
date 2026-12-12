@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull, or } from "drizzle-orm";
 import { createFileRoute } from "@tanstack/react-router";
 import { automationLogs, automations, contacts } from "@/db/schema";
 import {
@@ -7,6 +7,8 @@ import {
 } from "@/db/serializers";
 import { isUuid } from "@/lib/api/v1/pagination";
 import { getCurrentAccount, toErrorResponse } from "@/lib/auth/account";
+import { contactVisibilitySql, loadNumberAccess } from "@/lib/auth/number-access";
+import { canViewRunsOn } from "@/lib/numbers/runs-on";
 import { getT } from "@/lib/i18n/translate";
 
 const t = getT("Api");
@@ -16,7 +18,8 @@ export const Route = createFileRoute("/api/automations/$id/logs")({
     handlers: {
       GET: async ({ request, params }) => {
         try {
-          const { db, accountId } = await getCurrentAccount(request);
+          const ctx = await getCurrentAccount(request);
+          const { db, accountId } = ctx;
           const { id } = params;
           if (!isUuid(id)) {
             return Response.json(
@@ -36,12 +39,15 @@ export const Route = createFileRoute("/api/automations/$id/logs")({
             )
             .limit(1);
 
-          if (!automation) {
+          const access = await loadNumberAccess(ctx);
+          if (!automation || !canViewRunsOn(access, serializeAutomation(automation))) {
             return Response.json(
               { error: t("common.notFound") },
               { status: 404 },
             );
           }
+          // Log rows only for contacts the caller may see.
+          const contactVisibility = contactVisibilitySql(access, ctx.userId);
 
           const rows = await db
             .select({
@@ -56,6 +62,9 @@ export const Route = createFileRoute("/api/automations/$id/logs")({
               and(
                 eq(automationLogs.automationId, id),
                 eq(automationLogs.accountId, accountId),
+                contactVisibility
+                  ? or(isNull(contacts.id), contactVisibility)
+                  : undefined,
               ),
             )
             .orderBy(desc(automationLogs.createdAt))

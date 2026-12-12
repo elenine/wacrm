@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>02 Inbox</title>
+<link rel="stylesheet" href="assets/wireframe.css">
+</head>
+<body data-title="02 · Inbox (scoped by sidebar number)">
+<div id="wfbar"></div>
+<div class="shell">
+  <aside data-sidebar data-active="inbox"></aside>
+  <div class="main">
+    <div class="topbar">
+      <div class="row"><h2>Inbox</h2><span class="badge" title="Synced with the sidebar"><span class="dim">Scope:</span> <b data-scope-label>All my numbers</b></span></div>
+      <div class="row">
+        <button class="btn primary not-viewer" data-toggle="newchat">＋ New chat</button>
+        <button class="btn disabled tip only-viewer" data-tip="You are a Viewer on all your numbers" disabled>＋ New chat</button>
+      </div>
+    </div>
+    <div class="content flush">
+      <!-- list -->
+      <div class="inbox-list">
+        <div style="padding:10px 12px;border-bottom:1px solid var(--border)">
+          <input class="input" placeholder="Search name or phone…">
+          <div class="row wrap mt"><span class="chip ok">All</span><span class="chip">Unread · 10</span><span class="chip">Mine</span><span class="chip">Unassigned</span>
+            <span class="grow"></span>
+            <span class="note-inline xs dim">Number filter ⟶ sidebar</span></div>
+        </div>
+        <div style="overflow:auto;flex:1" id="convs">
+          <div class="conv sales sel" data-num="sales"><span class="avatar">CW</span><div class="grow"><div class="top"><b>Chamara Wickramasinghe</b><span class="xs dim">09:41</span></div><div class="prev">Hi, what's the price for the 5kg pack?</div><div class="row" style="margin-top:4px"><span class="badge sales"><span class="nbdot c-sales"></span>Sales</span><span class="grow"></span><span class="count">2</span></div></div></div>
+          <div class="conv support" data-num="support"><span class="avatar">SG</span><div class="grow"><div class="top"><b>Sanduni Gamage</b><span class="xs dim">09:30</span></div><div class="prev">My device won't turn on after the update</div><div class="row" style="margin-top:4px"><span class="badge support"><span class="nbdot c-support"></span>Support</span><span class="xs dim">Ruwan</span><span class="grow"></span><span class="count">3</span></div></div></div>
+          <div class="conv kandy" data-num="kandy"><span class="avatar">PN</span><div class="grow"><div class="top"><b>Priya Nadarajah</b><span class="xs dim">09:12</span></div><div class="prev">Do you open on Poya days?</div><div class="row" style="margin-top:4px"><span class="badge kandy"><span class="nbdot c-kandy"></span>Kandy Branch</span><span class="grow"></span><span class="count">2</span></div></div></div>
+          <div class="conv sales" data-num="sales"><span class="avatar">NP</span><div class="grow"><div class="top"><b>Nadeesha Perera</b><span class="xs dim">Yesterday</span></div><div class="prev">Has order #2231 shipped yet?</div><div class="row" style="margin-top:4px"><span class="badge sales"><span class="nbdot c-sales"></span>Sales</span><span class="xs dim">Kasun</span></div></div></div>
+          <div class="conv support" data-num="support"><span class="avatar">MK</span><div class="grow"><div class="top"><b>Mahesh Kumar</b><span class="xs dim">Yesterday</span></div><div class="prev">Thanks, that fixed it!</div><div class="row" style="margin-top:4px"><span class="badge support"><span class="nbdot c-support"></span>Support</span><span class="chip ok">Resolved</span></div></div></div>
+          <div class="conv kandy" data-num="kandy"><span class="avatar">RD</span><div class="grow"><div class="top"><b>Roshan Dissanayake</b><span class="xs dim">Mon</span></div><div class="prev">Can I collect the parcel tomorrow?</div><div class="row" style="margin-top:4px"><span class="badge kandy"><span class="nbdot c-kandy"></span>Kandy Branch</span><span class="xs dim">Unassigned</span></div></div></div>
+          <div class="conv sales" data-num="sales"><span class="avatar">TR</span><div class="grow"><div class="top"><b>Tharindu Rajapaksa</b><span class="xs dim">Mon</span></div><div class="prev">Please send the invoice again</div><div class="row" style="margin-top:4px"><span class="badge sales"><span class="nbdot c-sales"></span>Sales</span><span class="xs dim">Ruwan</span></div></div></div>
+        </div>
+        <div class="note" data-n="1" style="margin:8px;border-radius:8px">A number badge appears on every row <b>only when more than one number is visible</b>. With a single number selected the badge is replaced by a coloured left edge.</div>
+      </div>
+
+      <!-- threads (one per number for the demo) -->
+      <div class="thread" id="thr-sales" data-thread="sales">
+        <div class="topbar" style="height:auto;padding:10px 16px">
+          <div class="row"><span class="avatar lg">CW</span><div><b>Chamara Wickramasinghe</b><div class="row xs dim"><span style="white-space:nowrap">+94 77 888 1020 · via</span> <span class="badge sales"><span class="nbdot c-sales"></span>Sales · +94 77 123 4567</span></div></div></div>
+          <div class="row"><span class="small dim">Assigned</span><select class="select" style="width:160px" disabled><option>Kasun Silva</option></select><button class="btn not-viewer">✓ Resolve</button></div>
+        </div>
+        <div class="msgs">
+          <div class="bubble">Hi, what's the price for the 5kg pack?<div class="t">09:40</div></div>
+          <div class="sysmsg">🌙 Sent automatically · outside business hours (Mon–Fri 09:00–17:00 · Sales)</div>
+          <div class="bubble out">Thanks for contacting Lanka Traders! We're closed right now and will reply from 09:00.<div class="t">09:40 · Away message</div></div>
+          <div class="bubble out">Good morning! The 5kg pack is LKR 4,950. Shall I reserve one?<div class="t">09:44 · Kasun</div></div>
+        </div>
+        <div class="composer not-viewer"><span>📎</span><input class="input" placeholder="Reply as Sales (+94 77 123 4567)…"><button class="btn">Templates</button><button class="btn primary">Send</button></div>
+        <div class="composer ro only-viewer"><span>🔒</span><span class="grow dim">Read-only on Sales — you're a Viewer</span></div>
+      </div>
+      <div class="thread hidden" id="thr-support" data-thread="support">
+        <div class="topbar" style="height:auto;padding:10px 16px">
+          <div class="row"><span class="avatar lg">SG</span><div><b>Sanduni Gamage</b><div class="row xs dim"><span style="white-space:nowrap">+94 76 440 9911 · via</span> <span class="badge support"><span class="nbdot c-support"></span>Support · +94 71 555 0101</span></div></div></div>
+          <div class="row"><span class="small dim">Assigned</span><select class="select" style="width:160px" disabled><option>Ruwan Bandara</option></select><button class="btn not-viewer">✓ Resolve</button></div>
+        </div>
+        <div class="msgs">
+          <div class="bubble">My device won't turn on after the update<div class="t">09:28</div></div>
+          <div class="bubble">I tried charging it overnight too.<div class="t">09:30</div></div>
+        </div>
+        <div class="composer not-viewer"><span>📎</span><input class="input" placeholder="Reply as Support (+94 71 555 0101)…"><button class="btn">Templates</button><button class="btn primary">Send</button></div>
+        <div class="composer ro only-viewer"><span>🔒</span><span class="grow dim">Read-only on Support — you're a Viewer</span><span class="chip viewer">Viewer</span></div>
+      </div>
+      <div class="thread hidden" id="thr-kandy" data-thread="kandy">
+        <div class="topbar" style="height:auto;padding:10px 16px">
+          <div class="row"><span class="avatar lg">PN</span><div><b>Priya Nadarajah</b><div class="row xs dim"><span style="white-space:nowrap">+94 75 331 2288 · via</span> <span class="badge kandy"><span class="nbdot c-kandy"></span>Kandy Branch · +94 81 222 3344</span></div></div></div>
+          <div class="row"><span class="small dim">Assigned</span><select class="select" style="width:160px" disabled><option>Unassigned</option></select></div>
+        </div>
+        <div class="msgs"><div class="bubble">Do you open on Poya days?<div class="t">09:12</div></div></div>
+        <div class="composer not-viewer"><span>📎</span><input class="input" placeholder="Reply as Kandy Branch…"><button class="btn primary">Send</button></div>
+        <div class="composer ro only-viewer"><span>🔒</span><span class="grow dim">Read-only on Kandy Branch — you're a Viewer</span></div>
+      </div>
+
+      <div class="cpanel">
+        <div class="col" style="align-items:center;text-align:center"><span class="avatar lg">CW</span><b>Chamara Wickramasinghe</b><span class="xs dim">+94 77 888 1020</span></div>
+        <h4 class="mt2">Conversations with this contact</h4>
+        <div class="col mt" data-auth-only>
+          <div class="row between" data-num="sales"><span class="badge sales"><span class="nbdot c-sales"></span>Sales</span><span class="chip ok">Open</span></div>
+          <div class="row between" data-num="support"><span class="badge support"><span class="nbdot c-support"></span>Support</span><span class="chip">Resolved</span></div>
+        </div>
+        <div class="note mt" data-n="2">The same contact can have a separate thread per number. You only see the threads on numbers you can access.</div>
+        <div class="note mt" data-n="3"><b>Role gating:</b> composer, Resolve and New chat follow the user's role <i>on the number of the open thread</i>. Switch <b>View as → Viewer</b> to see the read-only composer. The server rejects sends from Viewer numbers (403).</div>
+        <h4 class="mt2">Tags</h4><div class="row wrap mt"><span class="badge">wholesale</span><span class="badge">colombo</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- New chat modal -->
+<div class="overlay hidden" id="newchat">
+  <div class="modal" style="width:480px">
+    <div class="mh2"><h3>New chat</h3><button class="btn ghost sm" data-close="newchat">✕</button></div>
+    <div class="mb2">
+      <div class="field"><label class="lbl">Send from</label>
+        <div class="col">
+          <label class="row card" style="padding:8px 10px;cursor:pointer;gap:10px"><input type="radio" name="from" checked><span class="badge sales"><span class="nbdot c-sales"></span>Sales · +94 77 123 4567</span><span class="grow"></span><span class="only-admin">Owner</span><span class="only-agent">Agent</span></label>
+          <label class="row card only-admin" style="padding:8px 10px;cursor:pointer;gap:10px"><input type="radio" name="from"><span class="badge support"><span class="nbdot c-support"></span>Support · +94 71 555 0101</span></label>
+          <label class="row card only-admin" style="padding:8px 10px;cursor:pointer;gap:10px"><input type="radio" name="from"><span class="badge kandy"><span class="nbdot c-kandy"></span>Kandy Branch · +94 81 222 3344</span></label>
+        </div>
+        <div class="hint">Only numbers where you are an Agent or higher are listed.</div>
+        <div class="banner info mt only-viewer">Viewer numbers can't start chats: <b>Support</b> and <b>Kandy Branch</b> are read-only for you.</div>
+      </div>
+      <div class="field"><label class="lbl">Phone number</label><input class="input" placeholder="+94 7X XXX XXXX"></div>
+      <div class="field"><label class="lbl">Template (required outside the 24h window)</label><select class="select"><option>order_update (Sales WABA)</option></select></div>
+    </div>
+    <div class="mf"><button class="btn" data-close="newchat">Cancel</button><button class="btn primary">Start chat</button></div>
+  </div>
+</div>
+
+<script src="assets/wireframe.js"></script>
+<script>
+  function showThread(num) {
+    document.querySelectorAll('[data-thread]').forEach(function (t) { t.classList.toggle('hidden', t.dataset.thread !== num); });
+  }
+  function selectFirst() {
+    var first = document.querySelector('#convs .conv:not(.hidden)');
+    document.querySelectorAll('#convs .conv').forEach(function (c) { c.classList.toggle('sel', c === first); });
+    if (first) showThread(first.dataset.num);
+  }
+  document.getElementById('convs').addEventListener('click', function (e) {
+    var c = e.target.closest('.conv'); if (!c) return;
+    document.querySelectorAll('#convs .conv').forEach(function (x) { x.classList.toggle('sel', x === c); });
+    showThread(c.dataset.num);
+  });
+  document.addEventListener('wf:scope', selectFirst);
+</script>
+</body>
+</html>

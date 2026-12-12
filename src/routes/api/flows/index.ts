@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { createFileRoute } from "@tanstack/react-router";
 import { flowNodes, flows } from "@/db/schema";
 import { serializeFlow } from "@/db/serializers";
@@ -7,6 +7,14 @@ import {
   requireRole,
   toErrorResponse,
 } from "@/lib/auth/account";
+import {
+  allowedConfigIds,
+  loadNumberAccess,
+  readRequestedScope,
+  resolveScope,
+} from "@/lib/auth/number-access";
+import { canEditRunsOn, validateRunsOn } from "@/lib/numbers/runs-on";
+import { runsOnFilterSql } from "@/lib/numbers/runs-on-sql";
 import { getFlowTemplate } from "@/lib/flows/templates";
 import { getT } from "@/lib/i18n/translate";
 
@@ -17,14 +25,31 @@ export const Route = createFileRoute("/api/flows/")({
     handlers: {
       GET: async ({ request }) => {
         try {
-          const { db, accountId } = await getCurrentAccount(request);
-          const rows = await db
+          const ctx = await getCurrentAccount(request);
+          const access = await loadNumberAccess(ctx);
+          const scope = resolveScope(access, readRequestedScope(request));
+          const rows = await ctx.db
             .select()
             .from(flows)
-            .where(eq(flows.accountId, accountId))
+            .where(
+              and(
+                eq(flows.accountId, ctx.accountId),
+                runsOnFilterSql(
+                  flows.appliesToAllNumbers,
+                  flows.whatsappConfigIds,
+                  access,
+                  scope,
+                ),
+              ),
+            )
             .orderBy(desc(flows.createdAt));
 
-          return Response.json({ flows: rows.map(serializeFlow) });
+          return Response.json({
+            flows: rows.map((r) => {
+              const flow = serializeFlow(r);
+              return { ...flow, can_edit: canEditRunsOn(access, flow) };
+            }),
+          });
         } catch (err) {
           return toErrorResponse(err);
         }
@@ -32,7 +57,10 @@ export const Route = createFileRoute("/api/flows/")({
 
       POST: async ({ request }) => {
         try {
-          const { db, accountId, userId } = await requireRole(request, "agent");
+          const ctx = await requireRole(request, "agent");
+          const { db, accountId, userId } = ctx;
+          const access = await loadNumberAccess(ctx);
+          const postScope = resolveScope(access, readRequestedScope(request));
 
           const body = (await request.json().catch(() => null)) as {
             name?: string;
@@ -40,6 +68,8 @@ export const Route = createFileRoute("/api/flows/")({
             trigger_type?: "keyword" | "first_inbound_message" | "manual";
             trigger_config?: Record<string, unknown>;
             template_slug?: string;
+            applies_to_all_numbers?: unknown;
+            whatsapp_config_ids?: unknown;
           } | null;
 
           if (!body || typeof body !== "object") {
@@ -48,6 +78,13 @@ export const Route = createFileRoute("/api/flows/")({
               { status: 400 },
             );
           }
+
+          // Who may create it, and on which numbers it runs.
+          const runsOn = validateRunsOn(access, body, {
+            fallbackIds: allowedConfigIds(access, "manager").filter((id) =>
+              postScope.ids.includes(id),
+            ),
+          });
 
           if (body.template_slug) {
             const template = getFlowTemplate(body.template_slug);
@@ -74,6 +111,8 @@ export const Route = createFileRoute("/api/flows/")({
                   triggerType: template.trigger_type,
                   triggerConfig: template.trigger_config,
                   entryNodeId: template.entry_node_id,
+                  appliesToAllNumbers: runsOn.appliesToAllNumbers,
+                  whatsappConfigIds: runsOn.whatsappConfigIds,
                 })
                 .returning();
 
@@ -123,6 +162,8 @@ export const Route = createFileRoute("/api/flows/")({
               status: "draft",
               triggerType,
               triggerConfig: body.trigger_config ?? {},
+              appliesToAllNumbers: runsOn.appliesToAllNumbers,
+              whatsappConfigIds: runsOn.whatsappConfigIds,
             })
             .returning();
 

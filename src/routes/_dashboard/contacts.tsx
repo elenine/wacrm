@@ -3,6 +3,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { useLocale, useTranslations } from 'use-intl';
 import { toast } from 'sonner';
 import { apiFetch, ApiClientError } from '@/lib/api-client';
+import { ScopeGate } from '@/components/numbers/scope-gate';
 import { getT } from '@/lib/i18n/translate';
 import type { Contact, Tag, ContactTag } from '@/types';
 import { Button } from '@/components/ui/button';
@@ -328,7 +329,8 @@ function ContactsPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <ScopeGate>
+      <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
@@ -819,6 +821,7 @@ function ContactsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+      </div>
+    </ScopeGate>
   );
 }

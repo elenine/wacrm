@@ -323,6 +323,20 @@
         "hoursOnly": "{value} h",
         "days": "{value} d {remainder} h",
         "daysOnly": "{value} d"
+      },
+      "numbersBreakdown": {
+        "title": "Números",
+        "description": "Cola en vivo y SLA por número de WhatsApp",
+        "link": "Administrar",
+        "colNumber": "Número",
+        "colOpen": "Abiertos",
+        "colUnread": "Sin leer",
+        "colUnassigned": "Sin asignar",
+        "colAvgReply": "Resp. prom.",
+        "colSla": "SLA",
+        "openStatus": "Abierto",
+        "awayStatus": "Ausente",
+        "empty": "No hay números de WhatsApp en el alcance."
       }
     }
   },
@@ -1631,7 +1645,11 @@
       "fixIssues": "Corrige los problemas de abajo antes de activar",
       "save": "Guardar",
       "descriptionPlaceholder": "Agrega una breve descripción (interna; los clientes no la ven)",
-      "descriptionLabel": "Descripción del flujo"
+      "descriptionLabel": "Descripción del flujo",
+      "conflictTitle": "Activador por palabra clave superpuesto",
+      "conflictDescription": "Otro flujo activo ya usa estas palabras clave en el mismo número. ¿Activar de todos modos?",
+      "conflictCancel": "Cancelar",
+      "conflictProceed": "Activar de todos modos"
     }
   },
   "Settings": {
@@ -1692,7 +1710,16 @@
       "removeDialogDesc": "¿Quitar a <bold>{name}</bold> de la cuenta? Se cerrará su sesión en esta cuenta y recibirá una cuenta personal nueva en su próximo inicio de sesión. Su acceso no se elimina.",
       "cancel": "Cancelar",
       "removing": "Quitando...",
-      "removeBtn": "Quitar miembro"
+      "removeBtn": "Quitar miembro",
+      "addUserBtn": "Agregar usuario",
+      "memberTier": "Miembro",
+      "allNumbersBadge": "Todos los números",
+      "noNumbersGranted": "Sin números de WhatsApp asignados",
+      "editAccess": "Editar acceso",
+      "accessSavedToast": "Acceso actualizado para {name}",
+      "editAccessTitle": "Editar acceso — {name}",
+      "editAccessDesc": "Ajusta el rol del espacio de trabajo y los permisos por número.",
+      "saveAccess": "Guardar acceso"
     },
     "invite": {
       "inviteCreated": "Invitación creada",
@@ -2292,7 +2319,9 @@
       "reindexTooltip": "Volver a generar los embeddings de todos los documentos (p. ej. después de agregar una clave de embeddings)",
       "editDoc": "Editar",
       "deleteDoc": "Eliminar",
-      "loading": "Cargando…"
+      "loading": "Cargando…",
+      "workspaceWide": "Todo el espacio",
+      "scopeLabel": "Aplica a"
     },
     "quickReplies": {
       "nameRequired": "Ponle un nombre a la respuesta rápida.",
@@ -2313,6 +2342,209 @@
       "textPlaceholder": "El texto del mensaje que se insertará",
       "cancel": "Cancelar",
       "save": "Guardar"
+    },
+    "addUser": {
+      "title": "Agregar usuario",
+      "description": "Crea una cuenta directamente o genera un enlace de invitación con acceso por número.",
+      "tabDirect": "Crear usuario",
+      "tabInvite": "Enlace de invitación",
+      "workspaceRoleLabel": "Acceso al espacio",
+      "roleMemberTitle": "Miembro",
+      "roleMemberDesc": "Acceso solo a números elegidos",
+      "roleAdminTitle": "Admin",
+      "roleAdminDesc": "Todos los números y ajustes",
+      "adminAccessHint": "Los administradores acceden automáticamente a cada número (actual y futuro) y pueden gestionar miembros y números.",
+      "numberAccessLabel": "Acceso a números de WhatsApp",
+      "selectAllAgent": "Todos como Agente",
+      "noWorkspaceNumbers": "Aún no hay números conectados. Conecta uno primero o agrega a esta persona como Admin.",
+      "noAccess": "Sin acceso",
+      "memberNeedsOneNumber": "Un Miembro debe tener acceso al menos a un número de WhatsApp.",
+      "fullNameLabel": "Nombre completo",
+      "fullNamePlaceholder": "ej. Kasun Silva",
+      "emailLabel": "Correo",
+      "emailPlaceholder": "nombre@empresa.com",
+      "tempPasswordLabel": "Contraseña temporal",
+      "tempPasswordPlaceholder": "Al menos 6 caracteres",
+      "generate": "Generar",
+      "requirePasswordChange": "Exigir cambio de contraseña al primer inicio",
+      "invitePresetHint": "El acceso por número elegido abajo se aplicará automáticamente cuando el compañero se una.",
+      "createUserBtn": "Crear usuario",
+      "directFieldsRequired": "Nombre completo, correo y contraseña temporal son obligatorios.",
+      "createUserFailed": "No se pudo crear el usuario",
+      "directCreatedTitle": "Usuario creado",
+      "directCreatedDesc": "Comparte estos datos de acceso con {name}.",
+      "copyBoth": "Copiar correo y contraseña",
+      "passwordShownOnce": "La contraseña se guarda cifrada y no volverá a mostrarse tras cerrar este diálogo.",
+      "inviteCreatedDesc": "Comparte este enlace único con tu compañero. Válido por {days} {days, plural, =1 {día} other {días}}."
+    },
+    "numbers": {
+      "title": "Números de WhatsApp",
+      "description": "Conecta varios números de WhatsApp. Cada uno tiene su identidad, horario, enrutamiento, agente de IA y acceso.",
+      "addNumber": "Agregar número de WhatsApp",
+      "loadFailed": "Error al cargar los números de WhatsApp",
+      "loadMembersFailed": "Error al cargar permisos",
+      "saveFailed": "Error al guardar la configuración",
+      "savedToast": "Configuración del número guardada",
+      "defaultUpdatedToast": "Número predeterminado actualizado",
+      "saveChanges": "Guardar cambios",
+      "cancel": "Cancelar",
+      "emptyAdminTitle": "Conecta tu primer número de WhatsApp",
+      "emptyAdminDesc": "Agrega un ID de teléfono de WhatsApp Business y token de usuario de sistema de Meta.",
+      "emptyMemberTitle": "No hay números de WhatsApp disponibles",
+      "emptyMemberDesc": "Pide a un administrador que te otorgue acceso a un número.",
+      "defaultBadge": "Predeterminado",
+      "noPhoneYet": "Número aún no sincronizado",
+      "manage": "Gestionar",
+      "statusConnected": "Conectado",
+      "statusDisconnected": "Desconectado",
+      "statusRegPending": "Registro pendiente",
+      "openNow": "Abierto ahora",
+      "closedNow": "Cerrado",
+      "peopleCount": "{count} {count, plural, =1 {persona} other {personas}}",
+      "backToNumbers": "Números",
+      "openInInbox": "Abrir en Bandeja",
+      "forbiddenTitle": "No tienes permiso para administrar este número",
+      "forbiddenDesc": "Solo los administradores y Gestores de este número pueden editar sus ajustes.",
+      "allNumbersLocked": "Todos los números (fijo)",
+      "noAccess": "Sin acceso",
+      "displayNameLabel": "Nombre visible",
+      "displayNamePlaceholder": "ej. Ventas, Soporte, Sucursal",
+      "colorLabel": "Color",
+      "timezoneLabel": "Zona horaria",
+      "replyTargetLabel": "Objetivo de respuesta (minutos)",
+      "replyTargetPlaceholder": "Usar predeterminado",
+      "tabs": {
+        "general": "General",
+        "connection": "Conexión",
+        "access": "Acceso",
+        "hours": "Horarios",
+        "routing": "Enrutamiento y SLA",
+        "welcome": "Bienvenida",
+        "danger": "Zona de peligro"
+      },
+      "wizard": {
+        "title": "Agregar número de WhatsApp",
+        "step1": "Conectar Meta",
+        "step2": "Identidad",
+        "step3": "Acceso del equipo",
+        "step1Title": "Conectar a Meta Cloud API",
+        "step1Desc": "Ingresa el ID del número y el token de usuario del sistema desde Meta WhatsApp Manager.",
+        "step2Title": "Nombre e identidad visual",
+        "step2Desc": "Ayuda a tu equipo a reconocer este número en el selector, bandeja y flujos.",
+        "step3Title": "¿Quién puede acceder a este número?",
+        "step3Desc": "Propietarios y Admins siempre tienen acceso. Elige roles por número para Miembros.",
+        "connectErrorTitle": "No se pudo conectar el número",
+        "credentialsRequired": "El ID de teléfono y el token de acceso son obligatorios.",
+        "connectFailed": "Error al conectar el número de WhatsApp",
+        "regPendingWarning": "Credenciales guardadas, pero el registro en Meta está pendiente. Revisa el PIN en Conexión.",
+        "connectedToast": "Número de WhatsApp conectado",
+        "invalidReplyTarget": "El objetivo de respuesta debe estar entre 1 y 1440.",
+        "finishedToast": "Configuración del número completada",
+        "phoneNumberId": "Phone Number ID",
+        "wabaId": "WABA ID (opcional)",
+        "accessToken": "Token de usuario del sistema",
+        "verifyToken": "Verify Token del webhook (opcional)",
+        "pin": "PIN de verificación en dos pasos (opcional)",
+        "makeDefault": "Establecer como número predeterminado",
+        "connecting": "Conectando...",
+        "connectNext": "Conectar y continuar",
+        "skip": "Omitir",
+        "saveContinue": "Guardar y continuar",
+        "finish": "Finalizar"
+      },
+      "general": {
+        "title": "General e identidad",
+        "desc": "Personaliza cómo aparece este número en el selector, bandeja e informes.",
+        "phoneReadOnly": "Número de WhatsApp (desde Meta)",
+        "avatarUrl": "URL de avatar (opcional)",
+        "mirrorMedia": "Guardar multimedia entrante",
+        "mirrorMediaDesc": "Copia los adjuntos recibidos al almacenamiento del espacio.",
+        "languagePicker": "Selector de idioma en primer mensaje",
+        "languagePickerDesc": "Pregunta a contactos nuevos su idioma preferido.",
+        "defaultNumber": "Número predeterminado del espacio",
+        "defaultNumberDesc": "Número usado cuando una acción no especifica uno.",
+        "setDefault": "Hacer predeterminado"
+      },
+      "access": {
+        "title": "Acceso del equipo para este número",
+        "desc": "Otorga o revoca permisos de Lector, Agente o Gestor.",
+        "updatedToast": "Acceso al número actualizado",
+        "pendingInvitesTitle": "Invitaciones pendientes para este número",
+        "untitledInvite": "Invitación sin título"
+      },
+      "hours": {
+        "title": "Horario comercial",
+        "desc": "Define horarios semanales y días cerrados en la zona horaria de este número.",
+        "closed": "Cerrado",
+        "addRange": "Agregar horario",
+        "removeRange": "Eliminar rango",
+        "closedDates": "Días cerrados / festivos",
+        "addClosedDate": "Agregar fecha",
+        "awayTitle": "Mensaje de ausencia",
+        "awayDesc": "Responde automáticamente cuando un cliente escribe fuera de horario.",
+        "awayPlaceholder": "¡Gracias por escribirnos! Estamos cerrados ahora y responderemos pronto.",
+        "awayThrottleHint": "Se envía como máximo una vez cada 12 horas por conversación.",
+        "days": {
+          "mon": "Lunes",
+          "tue": "Martes",
+          "wed": "Miércoles",
+          "thu": "Jueves",
+          "fri": "Viernes",
+          "sat": "Sábado",
+          "sun": "Domingo"
+        }
+      },
+      "routing": {
+        "title": "Autoasignación de conversaciones",
+        "desc": "Asigna automáticamente conversaciones nuevas o reabiertas en este número.",
+        "eligibleAgents": "Agentes elegibles",
+        "eligibleAgentsHint": "Deja todo sin marcar para rotar entre todos los Agentes y Gestores con acceso.",
+        "noEligibleAgents": "Aún no hay agentes o gestores asignados a este número.",
+        "slaTitle": "Objetivo de respuesta (SLA)",
+        "slaDesc": "Usado por el panel para resaltar conversaciones demoradas en este número.",
+        "modes": {
+          "off": "Desactivado",
+          "round_robin": "Rotativo (Round-robin)",
+          "least_busy": "Menos ocupado"
+        },
+        "modeDescs": {
+          "off": "Las conversaciones nuevas entran sin asignar.",
+          "round_robin": "Distribuye conversaciones equitativamente entre agentes elegibles.",
+          "least_busy": "Asigna al agente elegible con menos conversaciones abiertas en este número."
+        }
+      },
+      "welcome": {
+        "title": "Automatización de bienvenida",
+        "desc": "Elige qué sucede con el primer mensaje entrante de un contacto.",
+        "messageLabel": "Mensaje de bienvenida",
+        "messagePlaceholder": "¡Hola! Bienvenido — ¿cómo podemos ayudarte hoy?",
+        "flowLabel": "Flujo de bienvenida",
+        "noActiveFlows": "Aún no hay flujos activos para este número.",
+        "selectFlow": "Selecciona un flujo activo",
+        "selectFlowRequired": "Elige un flujo de bienvenida antes de guardar.",
+        "modes": {
+          "none": "Ninguno",
+          "message": "Enviar mensaje de bienvenida",
+          "flow": "Iniciar un flujo"
+        },
+        "modeDescs": {
+          "none": "Sin respuesta de bienvenida automática.",
+          "message": "Envía un saludo de texto en el primer mensaje.",
+          "flow": "Activa el flujo seleccionado cuando un contacto escribe por primera vez."
+        }
+      },
+      "danger": {
+        "title": "Zona de peligro",
+        "desc": "Elimina esta conexión de WhatsApp del espacio de trabajo.",
+        "removeTitle": "Eliminar este número de WhatsApp",
+        "removeDesc": "Las conversaciones existentes se conservan; flujos y automatizaciones exclusivos de este número se pausarán.",
+        "removeBtn": "Eliminar número",
+        "confirmTitle": "¿Eliminar número de WhatsApp?",
+        "confirmDesc": "¿Eliminar {name} del espacio de trabajo? Se borrarán las credenciales de Meta.",
+        "confirmBtn": "Sí, eliminar número",
+        "deletedToast": "Eliminado {name}",
+        "deleteFailed": "No se pudo eliminar el número de WhatsApp"
+      }
     }
   },
   "ForgotPasswordPage": {
@@ -2411,7 +2643,8 @@
       "placeholder": "Escribe un mensaje de cliente…",
       "notConfigured": "Aún no hay un agente configurado; completa primero la Configuración.",
       "noReply": "No se pudo obtener una respuesta.",
-      "unreachable": "No se pudo conectar con el agente."
+      "unreachable": "No se pudo conectar con el agente.",
+      "managerRequired": "Se requiere acceso de Gestor en un número para probar el área de pruebas de IA."
     },
     "usage": {
       "title": "Uso de tokens",
@@ -2429,6 +2662,30 @@
       "byModel": "Por modelo",
       "modelCalls": "{tokens} tok · {count, plural, =1 {# llamada} other {# llamadas}}",
       "partialWindow": "Se muestra una ventana parcial: el uso es tan alto que aquí solo se resumen los registros más recientes."
+    },
+    "managerRequired": "Necesitas acceso de Gestor en un número de WhatsApp (o Administrador del espacio) para configurar la IA.",
+    "pickNumberTitle": "Elige un número para configurar",
+    "pickNumberDesc": "Selecciona uno de tus números de WhatsApp administrados (o desde el selector lateral) para editar su agente de IA.",
+    "numberConfig": {
+      "loadFailed": "No se pudo cargar la configuración de IA del número",
+      "saved": "Configuración de IA del número guardada",
+      "saveFailed": "Error al guardar la configuración de IA del número",
+      "title": "Agente de IA del número",
+      "description": "Personaliza las reglas de prompt, respuesta automática y transferencia para este número usando el proveedor y la clave del espacio.",
+      "loading": "Cargando configuración de IA...",
+      "enabledLabel": "Habilitar IA para este número",
+      "enabledDesc": "Permitir borradores y respuestas automáticas de IA en conversaciones de este número.",
+      "inheritPromptLabel": "Heredar prompt del espacio",
+      "inheritPromptDesc": "Usar el prompt compartido del espacio salvo que se desactive para escribir instrucciones propias.",
+      "promptLabel": "Prompt personalizado",
+      "promptPlaceholder": "Describe cómo debe responder el asistente de IA para este número...",
+      "autoReplyLabel": "Respuesta automática en mensajes entrantes",
+      "autoReplyDesc": "Enviar respuestas de IA automáticamente cuando los clientes escriben a este número.",
+      "maxRepliesLabel": "Máx. de respuestas automáticas por conversación",
+      "handoffLabel": "Destino de transferencia",
+      "handoffQueue": "Sin asignar (cola del equipo)",
+      "saving": "Guardando...",
+      "save": "Guardar configuración de IA"
     }
   },
   "Interactive": {
@@ -2628,7 +2885,9 @@
         "admin": "Administrador",
         "agent": "Agente",
         "viewer": "Observador"
-      }
+      },
+      "numberAccessDenied": "No tienes acceso a este número de WhatsApp",
+      "conversationNotFound": "Conversación no encontrada"
     },
     "rateLimitExceeded": "Se superó el límite de solicitudes",
     "send": {
@@ -2659,6 +2918,20 @@
       "noContactForConversation": "no se pudo resolver la conversación: sin contacto",
       "noConversation": "no se puede enviar: el contacto no tiene una conversación existente",
       "tagAddedNoConversation": "la automatización tag_added no puede enviar: el contacto no tiene una conversación existente"
+    },
+    "numbers": {
+      "runsOnInvalid": "Elige al menos un número de WhatsApp válido",
+      "runsOnAllNeedsAdmin": "Solo los administradores pueden ejecutarlo en todos los números",
+      "runsOnNeedsManager": "Debes ser gestor de cada número seleccionado",
+      "assigneeNoAccess": "Esa persona no puede acceder a este número de WhatsApp",
+      "memberNeedsNumber": "Los miembros necesitan acceso a al menos un número de WhatsApp",
+      "grantInvalid": "Entrada de acceso a número no válida",
+      "memberNameRequired": "El nombre completo es obligatorio",
+      "memberEmailInvalid": "Introduce un correo electrónico válido",
+      "memberEmailTaken": "Ya existe un usuario con este correo",
+      "memberPasswordShort": "La contraseña debe tener al menos {min} caracteres",
+      "memberRoleInvalid": "El rol debe ser administrador o miembro",
+      "settingsInvalid": "Ajustes del número no válidos: {detail}"
     }
   },
   "Validation": {
@@ -2932,7 +3205,8 @@
       "nameEmpty": "El nombre no puede estar vacío",
       "unknownTemplate": "Plantilla de flujo desconocida \"{slug}\"",
       "insertFailed": "error al crear el flujo",
-      "nameRequired": "El nombre es obligatorio"
+      "nameRequired": "El nombre es obligatorio",
+      "keywordConflict": "Otro flujo activo ya usa una de estas palabras clave en el mismo número de WhatsApp"
     },
     "quickReplies": {
       "kindInvalid": "El tipo debe ser \"text\" o \"interactive\"",
@@ -3015,5 +3289,56 @@
       "metaApiStatus": "Error de la API de Meta: {status}",
       "syncFailed": "Error al sincronizar las plantillas"
     }
+  },
+  "Realtime": {
+    "accessChanged": "Se ha actualizado tu acceso a los números de WhatsApp"
+  },
+  "Numbers": {
+    "allMyNumbers": "Todos mis números",
+    "allMyNumbersCount": "Todos mis números ({count})",
+    "numberCount": "{count} {count, plural, =1 {número} other {números}}",
+    "connectWhatsapp": "Conectar WhatsApp",
+    "noNumbersAssigned": "Sin números asignados",
+    "askAdminAccess": "Pide acceso a tu administrador",
+    "manageNumbers": "Administrar números",
+    "addWhatsappNumber": "Agregar número de WhatsApp",
+    "connected": "Conectado",
+    "disconnected": "Desconectado",
+    "away": "Ausente",
+    "roles": {
+      "admin": "Admin",
+      "manager": "Gestor",
+      "agent": "Agente",
+      "viewer": "Lector"
+    },
+    "scopeDeniedTitle": "No tienes acceso a este número de WhatsApp",
+    "scopeDeniedDesc": "Este enlace apunta a un número de WhatsApp que no está asignado a tu cuenta.",
+    "switchToMyNumbers": "Cambiar a mis números",
+    "noAccessEmptyTitle": "Aún no tienes números asignados",
+    "noAccessEmptyDesc": "Tienes una cuenta en el espacio de trabajo, pero un administrador aún no te ha dado acceso a ningún número.",
+    "goToProfile": "Perfil de cuenta",
+    "readOnlyViewer": "Solo lectura — eres Lector en {name}",
+    "runsOn": {
+      "allNumbersBadge": "Todos los números",
+      "label": "Se ejecuta en",
+      "allNumbersOption": "Todos los números (incluidos futuros)",
+      "specificNumbersOption": "Números específicos",
+      "noManagedNumbers": "Necesitas acceso de Gestor en al menos un número."
+    }
+  },
+  "ForcePassword": {
+    "title": "Establecer una nueva contraseña",
+    "description": "Tu cuenta se creó con una contraseña temporal. Elige tu propia contraseña antes de continuar.",
+    "currentRequired": "Ingresa tu contraseña temporal.",
+    "tooShort": "La nueva contraseña debe tener al menos {min} caracteres.",
+    "mismatch": "La nueva contraseña y la confirmación no coinciden.",
+    "updatedToast": "Contraseña actualizada",
+    "updateFailed": "No se pudo actualizar la contraseña",
+    "currentLabel": "Contraseña temporal",
+    "newLabel": "Nueva contraseña",
+    "confirmLabel": "Confirmar nueva contraseña",
+    "signOut": "Cerrar sesión",
+    "saving": "Actualizando...",
+    "submit": "Guardar nueva contraseña"
   }
 }

@@ -32,6 +32,13 @@ export const automations = pgTable(
       .notNull()
       .default(sql`'{}'::jsonb`),
     isActive: boolean("is_active").notNull().default(false),
+    appliesToAllNumbers: boolean("applies_to_all_numbers")
+      .notNull()
+      .default(true),
+    whatsappConfigIds: uuid("whatsapp_config_ids")
+      .array()
+      .notNull()
+      .default(sql`'{}'::uuid[]`),
     executionCount: integer("execution_count").notNull().default(0),
     lastExecutedAt: timestamp("last_executed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
@@ -42,6 +49,10 @@ export const automations = pgTable(
       .notNull(),
   },
   (table) => [
+    check(
+      "automations_runs_on_check",
+      sql`${table.appliesToAllNumbers} OR cardinality(${table.whatsappConfigIds}) > 0 OR ${table.isActive} = FALSE`,
+    ),
     index("idx_automations_user_id").on(table.userId),
     index("idx_automations_active_trigger")
       .on(table.triggerType)

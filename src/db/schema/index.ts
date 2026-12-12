@@ -7,4 +7,5 @@ export * from "./pipelines";
 export * from "./broadcasts";
 export * from "./automations";
 export * from "./flows";
+export * from "./numbers";
 export * from "./ai";

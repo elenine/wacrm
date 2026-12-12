@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>05 Number settings</title>
+<link rel="stylesheet" href="assets/wireframe.css">
+<style>body.as-manager .adm-only { display: none !important; } .dayrow { display: grid; grid-template-columns: 110px 50px 1fr 1fr; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); }</style>
+</head>
+<body data-title="05 · Number settings (per-number configuration)">
+<div id="wfbar"></div>
+<div class="shell">
+  <aside data-sidebar data-active="settings"></aside>
+  <div class="main">
+    <div class="topbar"><div class="row"><a class="btn ghost sm" href="03-numbers-list.html">← Numbers</a><h2>Number settings</h2></div>
+      <div class="row only-admin"><span class="xs dim">Editing as</span><div class="seg" id="asseg"><span class="on" data-as="admin">Admin</span><span data-as="manager">Manager of this number</span></div></div></div>
+    <div class="content">
+      <div class="not-admin"><div class="empty card"><div class="big">🔒</div><h3>You don't have access to number settings</h3><p class="mt">Only Admins and a number's Managers can open this page. (Screen 12 shows the forbidden state.)</p></div></div>
+
+      <div class="only-admin" style="max-width:980px;margin:0 auto">
+        <div class="card row between" style="margin-bottom:16px">
+          <div class="row"><span class="nbdot lg c-kandy" style="width:44px;height:44px;font-size:18px">K</span>
+            <div><h2>Kandy Branch <span class="chip warn">Registration pending</span></h2><div class="dim">+94 81 222 3344 · Lanka Traders Kandy · WABA 2281…1928</div></div></div>
+          <div class="row"><div class="stack"><span class="avatar">NP</span><span class="avatar">AF</span><span class="avatar">DJ</span></div><span class="dim small">3 people</span></div>
+        </div>
+
+        <div class="tabs" data-tabs="nt">
+          <button class="on" data-tab="t-gen">General</button>
+          <button class="adm-only" data-tab="t-conn">Connection</button>
+          <button data-tab="t-acc">Access</button>
+          <button data-tab="t-hrs">Business hours &amp; away</button>
+          <button data-tab="t-rt">Routing &amp; SLA</button>
+          <button data-tab="t-wel">Welcome</button>
+          <button class="adm-only" data-tab="t-dng">Danger zone</button>
+        </div>
+
+        <!-- General -->
+        <div class="panel on" data-group="nt" id="t-gen">
+          <div class="card">
+            <div class="grid2">
+              <div>
+                <div class="field"><label class="lbl">Display name</label><input class="input" value="Kandy Branch"></div>
+                <div class="field"><label class="lbl">Colour</label><div class="row"><span class="swatch c-sales"></span><span class="swatch c-support"></span><span class="swatch c-kandy sel"></span><span class="swatch" style="background:oklch(0.7 0.18 250)"></span><span class="swatch" style="background:oklch(0.7 0.2 350)"></span></div></div>
+                <div class="field"><label class="lbl">Avatar</label><div class="row"><span class="nbdot lg c-kandy">K</span><button class="btn sm">Change</button><button class="btn sm ghost">Remove</button></div></div>
+              </div>
+              <div>
+                <div class="field"><label class="lbl">WhatsApp number <span class="dim">(from Meta — read only)</span></label><input class="input" disabled value="+94 81 222 3344"></div>
+                <div class="row between field"><div><b>Default number</b><div class="hint">Used when a request doesn't specify a number (e.g. public API).</div></div><span class="toggle"></span></div>
+                <div class="row between field"><div><b>Language picker</b><div class="hint">Let contacts choose a language on first contact.</div></div><span class="toggle"></span></div>
+                <div class="row between field"><div><b>Mirror inbound media</b><div class="hint">Copy received media to workspace storage.</div></div><span class="toggle on"></span></div>
+              </div>
+            </div>
+            <div class="row" style="justify-content:flex-end"><button class="btn primary">Save changes</button></div>
+          </div>
+        </div>
+
+        <!-- Connection -->
+        <div class="panel adm-only" data-group="nt" id="t-conn">
+          <div class="card">
+            <div class="banner warn mb"><b>!</b> Registration pending — the two-step PIN is missing or wrong. Enter it below and run "Verify with Meta".</div>
+            <div class="grid2">
+              <div class="field"><label class="lbl">Phone Number ID</label><input class="input mono" value="104829371650284"></div>
+              <div class="field"><label class="lbl">WABA ID</label><input class="input mono" value="228193746501928"></div>
+              <div class="field"><label class="lbl">Access token</label><input class="input mono" disabled value="••••••••••••••••••••••••"><div class="hint"><a href="#" style="color:var(--primary)">Replace token</a> — the stored token is never displayed.</div></div>
+              <div class="field"><label class="lbl">Two-step PIN</label><input class="input mono" type="password" placeholder="6 digits"></div>
+              <div class="field"><label class="lbl">Verify token</label><input class="input mono" value="wacrm-verify-7f3a"></div>
+              <div class="field"><label class="lbl">Webhook URL</label><div class="copybox"><input class="input" readonly value="https://crm.example.com/api/whatsapp/webhook"><button class="btn" data-copy>Copy</button></div></div>
+            </div>
+            <div class="row"><button class="btn">Verify with Meta</button><button class="btn primary">Save &amp; register</button></div>
+            <div class="row wrap mt"><span class="chip ok">phone_metadata_ok</span><span class="chip bad">locally_marked_registered ✕</span><span class="chip ok">waba_subscribed_to_app</span></div>
+          </div>
+          <div class="note mt" data-n="1"><b>Admins only.</b> A number Manager can't see or change credentials, so a Manager can never take over or disconnect the number.</div>
+        </div>
+
+        <!-- Access -->
+        <div class="panel" data-group="nt" id="t-acc">
+          <div class="card flat">
+            <div class="card-head"><div><h3>Who can access Kandy Branch</h3><div class="xs dim">Owners and Admins always have access to every number.</div></div><button class="btn sm primary">＋ Add member</button></div>
+            <table class="tbl">
+              <thead><tr><th>Member</th><th>Workspace role</th><th>Role on this number</th><th></th></tr></thead>
+              <tbody>
+                <tr><td><div class="row"><span class="avatar sm">NP</span>Nimal Perera</div></td><td><span class="chip owner">Owner</span></td><td class="dim">All numbers — locked</td><td></td></tr>
+                <tr><td><div class="row"><span class="avatar sm">AF</span>Ayesha Fernando</div></td><td><span class="chip admin">Admin</span></td><td class="dim">All numbers — locked</td><td></td></tr>
+                <tr><td><div class="row"><span class="avatar sm">DJ</span>Dilani Jayasinghe</div></td><td>Member</td><td><select class="select" style="width:150px"><option>Viewer</option><option>Agent</option><option>Manager</option><option>No access</option></select></td><td><button class="btn sm ghost">Remove</button></td></tr>
+                <tr><td><div class="row"><span class="avatar sm">FD</span>Front desk <span class="chip">invite pending</span></div></td><td>Member</td><td><select class="select" style="width:150px"><option>Agent</option><option>Viewer</option><option>Manager</option></select></td><td><button class="btn sm ghost">Revoke</button></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="note mt" data-n="2"><b>Manager</b> can edit this list for non-admins. They can't grant Manager to themselves or change Admins/Owners. Removing someone's last number leaves them with the "No numbers assigned" state (screen 12).</div>
+        </div>
+
+        <!-- Hours -->
+        <div class="panel" data-group="nt" id="t-hrs">
+          <div class="grid2">
+            <div class="card">
+              <div class="row between"><h3>Business hours</h3><div class="seg"><span>24 / 7</span><span class="on">Custom schedule</span></div></div>
+              <div class="field mt"><label class="lbl">Timezone</label><select class="select"><option>Asia/Colombo (UTC+05:30)</option></select></div>
+              <div>
+                <div class="dayrow"><b>Monday</b><span class="toggle on"></span><input class="input" value="09:00"><input class="input" value="18:00"></div>
+                <div class="dayrow"><b>Tuesday</b><span class="toggle on"></span><input class="input" value="09:00"><input class="input" value="18:00"></div>
+                <div class="dayrow"><b>Wednesday</b><span class="toggle on"></span><input class="input" value="09:00"><input class="input" value="18:00"></div>
+                <div class="dayrow"><b>Thursday</b><span class="toggle on"></span><input class="input" value="09:00"><input class="input" value="18:00"></div>
+                <div class="dayrow"><b>Friday</b><span class="toggle on"></span><input class="input" value="09:00"><input class="input" value="18:00"></div>
+                <div class="dayrow"><b>Saturday</b><span class="toggle on"></span><input class="input" value="09:00"><input class="input" value="13:00"></div>
+                <div class="dayrow"><b>Sunday</b><span class="toggle"></span><span class="dim" style="grid-column:3/5">Closed</span></div>
+              </div>
+              <h4 class="mt2">Date exceptions <span class="dim">(optional)</span></h4>
+              <div class="row mt"><span class="badge">Poya days</span><span class="badge">2026-12-25 · Closed</span><button class="btn sm ghost">＋ Add date</button></div>
+            </div>
+            <div class="card">
+              <div class="row between"><h3>Away message</h3><span class="toggle on"></span></div>
+              <p class="dim small mt">Sent once per conversation when a customer writes outside business hours.</p>
+              <div class="field mt"><textarea class="textarea">Thanks for contacting Lanka Traders Kandy! We're closed right now. We open Mon–Sat from 9:00 and will reply as soon as we're back.</textarea><div class="hint">Variables: {{contact_name}}, {{opens_at}}</div></div>
+              <h4>Preview</h4>
+              <div class="bubble out mt" style="max-width:100%">Thanks for contacting Lanka Traders Kandy! We're closed right now. We open Mon–Sat from 9:00 and will reply as soon as we're back.<div class="t">Sent automatically · outside business hours</div></div>
+              <div class="row mt2" style="justify-content:flex-end"><button class="btn primary">Save</button></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Routing -->
+        <div class="panel" data-group="nt" id="t-rt">
+          <div class="grid2">
+            <div class="card"><h3>Auto-assign new conversations</h3><p class="small">Applies to new conversations on this number only.</p>
+              <div class="col mt">
+                <label class="row card" style="padding:9px 11px;gap:10px"><input type="radio" name="as"><div><b>Off</b><div class="xs dim">Conversations stay unassigned in the queue.</div></div></label>
+                <label class="row card" style="padding:9px 11px;gap:10px;border-color:var(--primary)"><input type="radio" name="as" checked><div><b>Round-robin</b><div class="xs dim">Rotate between eligible agents, in order.</div></div></label>
+                <label class="row card" style="padding:9px 11px;gap:10px"><input type="radio" name="as"><div><b>Least busy</b><div class="xs dim">Pick the agent with the fewest open conversations.</div></div></label>
+              </div>
+              <h4 class="mt2">Eligible agents <span class="dim">(Agents &amp; Managers of this number)</span></h4>
+              <div class="col mt">
+                <label class="row"><input type="checkbox" checked><span class="avatar sm">RB</span>Ruwan Bandara <span class="chip manager">Manager</span></label>
+                <label class="row"><input type="checkbox" checked><span class="avatar sm">FD</span>Front desk <span class="chip agent">Agent</span><span class="chip">pending</span></label>
+                <label class="row dim"><input type="checkbox" disabled><span class="avatar sm">DJ</span>Dilani Jayasinghe <span class="chip viewer">Viewer</span> — can't be assigned</label>
+              </div>
+            </div>
+            <div class="card"><h3>Reply-time target (SLA)</h3><p class="small">Used by the dashboard and the "slow reply" indicators for this number.</p>
+              <label class="row mt"><input type="radio" name="sla"><span>Use workspace default <b>5 min</b></span></label>
+              <label class="row mt"><input type="radio" name="sla" checked><span>Custom</span><input class="input" style="width:80px" value="15"><span>minutes</span></label>
+              <div class="note mt" data-n="3">Only business hours count towards the target when business hours are configured.</div>
+              <div class="row mt2" style="justify-content:flex-end"><button class="btn primary">Save</button></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Welcome -->
+        <div class="panel" data-group="nt" id="t-wel">
+          <div class="card">
+            <div class="row between"><div><h3>Welcome automation</h3><p class="small">What a first-time contact receives on this number.</p></div></div>
+            <div class="seg mt"><span class="on">Welcome message</span><span>Run a flow</span><span>Nothing</span></div>
+            <div class="field mt2"><label class="lbl">Welcome message</label><textarea class="textarea">Hi {{contact_name}}! 👋 Welcome to Lanka Traders Kandy. How can we help today?</textarea></div>
+            <div class="field"><label class="lbl">…or default flow for the first inbound message</label><select class="select"><option>— none —</option><option>Kandy FAQ (Runs on: Kandy Branch)</option><option>Order status (All numbers)</option></select><div class="hint">Only flows that run on this number are listed. A selected flow replaces the welcome message.</div></div>
+            <div class="row" style="justify-content:flex-end"><button class="btn primary">Save</button></div>
+          </div>
+        </div>
+
+        <!-- Danger -->
+        <div class="panel adm-only" data-group="nt" id="t-dng">
+          <div class="card" style="border-color:oklch(0.68 0.2 25/.5)">
+            <div class="row between"><div><b>Disconnect number</b><div class="small dim">Stops sending and receiving. History and access list are kept; you can reconnect later.</div></div><button class="btn danger">Disconnect</button></div>
+            <hr style="border:0;border-top:1px solid var(--border);margin:14px 0">
+            <div class="row between"><div><b>Remove number</b><div class="small dim">Removes the number from the workspace. Its 214 conversations are kept but become read-only archive entries; flows that only run on it are paused.</div></div><button class="btn danger">Remove…</button></div>
+          </div>
+        </div>
+
+        <div class="notes">
+          <div class="note"><b>Permission note:</b> use the "Editing as" switch (top right) to compare <b>Admin</b> and <b>Manager of this number</b>. Managers don't see <i>Connection</i> or <i>Danger zone</i>; they can edit everything else for their number.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="assets/wireframe.js"></script>
+<script>
+  document.getElementById('asseg').addEventListener('click', function (e) {
+    var s = e.target.closest('[data-as]'); if (!s) return;
+    document.body.classList.toggle('as-manager', s.dataset.as === 'manager');
+    if (s.dataset.as === 'manager') { var b = document.querySelector('[data-tab="t-gen"]'); if (b) b.click(); }
+  });
+</script>
+</body>
+</html>

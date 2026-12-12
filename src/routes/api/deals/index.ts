@@ -16,6 +16,10 @@ import {
 } from "@/db/serializers";
 import { isUuid } from "@/lib/api/v1/pagination";
 import { getCurrentAccount, requireRole, toErrorResponse } from "@/lib/auth/account";
+import {
+  contactVisibilitySql,
+  loadNumberAccess,
+} from "@/lib/auth/number-access";
 
 const VALID_DEAL_STATUSES = new Set(["open", "won", "lost"]);
 
@@ -68,6 +72,13 @@ export const Route = createFileRoute("/api/deals/")({
               );
             }
             filters.push(eq(deals.status, status));
+          }
+
+          // Members see deals they created or whose contact they can see.
+          const access = await loadNumberAccess(ctx);
+          const visibility = contactVisibilitySql(access, ctx.userId);
+          if (visibility) {
+            filters.push(or(eq(deals.userId, ctx.userId), visibility) as SQL);
           }
 
           const rows = await ctx.db
@@ -273,6 +284,10 @@ export const Route = createFileRoute("/api/deals/")({
                       and(
                         eq(contacts.id, contactId),
                         eq(contacts.accountId, ctx.accountId),
+                        contactVisibilitySql(
+                          await loadNumberAccess(ctx),
+                          ctx.userId,
+                        ),
                       ),
                     )
                     .limit(1)

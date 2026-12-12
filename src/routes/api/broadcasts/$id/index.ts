@@ -9,6 +9,7 @@ import {
 import { broadcastDeliveryInFlight } from "@/db/services/broadcasts";
 import { isUuid } from "@/lib/api/v1/pagination";
 import { getCurrentAccount, requireRole, toErrorResponse } from "@/lib/auth/account";
+import { requireBroadcastAccess } from "@/lib/auth/number-access";
 
 const ALLOWED_STATUSES = new Set([
   "draft",
@@ -24,6 +25,7 @@ export const Route = createFileRoute("/api/broadcasts/$id/")({
       GET: async ({ request, params }) => {
         try {
           const ctx = await getCurrentAccount(request);
+          await requireBroadcastAccess(ctx, params.id, "viewer");
           if (!isUuid(params.id)) {
             return Response.json({ error: "Invalid broadcast id" }, { status: 400 });
           }
@@ -75,6 +77,7 @@ export const Route = createFileRoute("/api/broadcasts/$id/")({
       PATCH: async ({ request, params }) => {
         try {
           const ctx = await requireRole(request, "agent");
+          await requireBroadcastAccess(ctx, params.id, "agent");
           if (!isUuid(params.id)) {
             return Response.json({ error: "Invalid broadcast id" }, { status: 400 });
           }
@@ -125,6 +128,7 @@ export const Route = createFileRoute("/api/broadcasts/$id/")({
       DELETE: async ({ request, params }) => {
         try {
           const ctx = await requireRole(request, "agent");
+          await requireBroadcastAccess(ctx, params.id, "agent");
           if (!isUuid(params.id)) {
             return Response.json({ error: "Invalid broadcast id" }, { status: 400 });
           }

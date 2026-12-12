@@ -5,6 +5,12 @@ import { serializeContact } from "@/db/serializers";
 import { fetchContactTagsMap, filterContactsByTags } from "@/db/services/contacts";
 import { isUuid } from "@/lib/api/v1/pagination";
 import { getCurrentAccount, requireRole, toErrorResponse } from "@/lib/auth/account";
+import {
+  contactDeletableSql,
+  contactVisibilityAliasSql,
+  contactVisibilitySql,
+  loadNumberAccess,
+} from "@/lib/auth/number-access";
 import { runAutomationsForTrigger } from "@/lib/automations/engine";
 import {
   findExistingContact,
@@ -71,6 +77,8 @@ export const Route = createFileRoute("/api/contacts/")({
               : DEFAULT_PAGE_SIZE;
 
           const offset = page * pageSize;
+          // Members only see contacts with a conversation on their numbers.
+          const access = await loadNumberAccess(ctx);
 
           if (tagIds.length > 0) {
             const { contacts: rows, totalCount } = await filterContactsByTags(
@@ -81,6 +89,7 @@ export const Route = createFileRoute("/api/contacts/")({
                 search,
                 limit: pageSize,
                 offset,
+                extraWhere: contactVisibilityAliasSql(access, ctx.userId, "c"),
               },
             );
 
@@ -119,6 +128,8 @@ export const Route = createFileRoute("/api/contacts/")({
           }
 
           const filters: SQL[] = [eq(contacts.accountId, ctx.accountId)];
+          const visibility = contactVisibilitySql(access, ctx.userId);
+          if (visibility) filters.push(visibility);
           if (search) {
             const pattern = `%${escapeLike(search)}%`;
             const digits = phoneSearchDigits(search);
@@ -379,12 +390,14 @@ export const Route = createFileRoute("/api/contacts/")({
             if (!ids.includes(id)) ids.push(id);
           }
 
+          const delAccess = await loadNumberAccess(ctx);
           const deleted = await ctx.db
             .delete(contacts)
             .where(
               and(
                 eq(contacts.accountId, ctx.accountId),
                 inArray(contacts.id, ids),
+                contactDeletableSql(delAccess, ctx.userId),
               ),
             )
             .returning({ id: contacts.id });

@@ -176,11 +176,13 @@ export function browserTimeZone(): string {
 export async function fetchDashboardOverview(
   days: OverviewRange,
   timeZone: string,
+  wa?: string,
 ): Promise<DashboardOverview> {
   const params = new URLSearchParams({
     days: String(days),
     tz: timeZone || 'UTC',
   })
+  if (wa && wa !== 'all') params.set('wa', wa)
   return apiFetch<DashboardOverview>(
     `/api/dashboard/overview?${params.toString()}`,
     { cache: 'no-store' },

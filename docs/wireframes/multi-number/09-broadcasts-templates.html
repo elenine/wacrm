@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>09 Broadcasts &amp; templates</title>
+<link rel="stylesheet" href="assets/wireframe.css">
+</head>
+<body data-title="09 · Broadcasts &amp; templates (Send from)">
+<div id="wfbar"></div>
+<div class="shell">
+  <aside data-sidebar data-active="broadcasts"></aside>
+  <div class="main">
+    <div class="topbar">
+      <div class="row"><h2>Broadcasts</h2><span class="badge"><span class="dim">Scope:</span> <b data-scope-label>All my numbers</b></span></div>
+      <div class="row"><button class="btn primary not-viewer" data-tab-jump="b-new">＋ New broadcast</button><button class="btn disabled tip only-viewer" data-tip="Viewers can't send broadcasts" disabled>＋ New broadcast</button></div>
+    </div>
+    <div class="content">
+      <div class="tabs" data-tabs="bt">
+        <button class="on" data-tab="b-list">Broadcasts</button>
+        <button data-tab="b-new" id="tabnew" class="not-viewer">New broadcast · step 1</button>
+        <button data-tab="b-tpl">Templates</button>
+      </div>
+
+      <div class="panel on" data-group="bt" id="b-list">
+        <div class="card flat">
+          <table class="tbl">
+            <thead><tr><th>Name</th><th>Sent from</th><th>Template</th><th>Status</th><th>Delivered</th><th>Date</th></tr></thead>
+            <tbody>
+              <tr data-num="sales"><td><b>December sale</b></td><td><span class="badge sales"><span class="nbdot c-sales"></span>Sales</span></td><td>promo_dec</td><td><span class="chip ok">Sent</span></td><td>1,820 / 1,884</td><td class="dim">Dec 4</td></tr>
+              <tr data-num="sales"><td><b>Back in stock</b></td><td><span class="badge sales"><span class="nbdot c-sales"></span>Sales</span></td><td>restock_alert</td><td><span class="chip warn">Scheduled</span></td><td>—</td><td class="dim">Dec 14 10:00</td></tr>
+              <tr data-num="support"><td><b>Service outage apology</b></td><td><span class="badge support"><span class="nbdot c-support"></span>Support</span></td><td>outage_notice</td><td><span class="chip ok">Sent</span></td><td>402 / 410</td><td class="dim">Nov 28</td></tr>
+              <tr data-num="kandy"><td><b>Kandy new opening hours</b></td><td><span class="badge kandy"><span class="nbdot c-kandy"></span>Kandy Branch</span></td><td>hours_update</td><td><span class="chip">Draft</span></td><td>—</td><td class="dim">—</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="note mt" data-n="1">Broadcasts are tied to the number they are sent from; the list shows only broadcasts on numbers in scope. Recipients are limited to <b>contacts visible to the sender</b> (those with a conversation on that number, or the workspace's contacts for admins).</div>
+      </div>
+
+      <div class="panel" data-group="bt" id="b-new">
+        <div class="stepper"><div class="st on"><b>1</b>Choose number &amp; template</div><div class="st"><b>2</b>Audience</div><div class="st"><b>3</b>Personalise</div><div class="st"><b>4</b>Schedule &amp; send</div></div>
+        <div class="grid2">
+          <div class="card">
+            <h3>Send from</h3><p class="small">Only numbers where you are an Agent or above.</p>
+            <div class="col mt">
+              <label class="row card" style="padding:9px 11px;gap:10px;border-color:var(--primary)"><input type="radio" name="sf" checked><span class="badge sales"><span class="nbdot c-sales"></span>Sales · +94 77 123 4567</span><span class="grow"></span><span class="xs dim">Sales WABA</span></label>
+              <label class="row card only-admin" style="padding:9px 11px;gap:10px"><input type="radio" name="sf"><span class="badge support"><span class="nbdot c-support"></span>Support · +94 71 555 0101</span><span class="grow"></span><span class="xs dim">Support WABA</span></label>
+              <label class="row card only-admin" style="padding:9px 11px;gap:10px"><input type="radio" name="sf"><span class="badge kandy"><span class="nbdot c-kandy"></span>Kandy Branch · +94 81 222 3344</span><span class="grow"></span><span class="xs dim">Kandy WABA</span></label>
+              <div class="row card only-agent dim" style="padding:9px 11px;gap:10px">Support and Kandy Branch are not available to you.</div>
+            </div>
+            <div class="note mt" data-n="2">Templates belong to a WABA, so changing the number changes the template list below. Quality rating and daily limits shown are those of the chosen number.</div>
+          </div>
+          <div class="card">
+            <h3>Template</h3><p class="small">Approved templates on the <b>Sales</b> WABA</p>
+            <div class="col mt">
+              <label class="row card" style="padding:9px 11px;gap:10px;border-color:var(--primary)"><input type="radio" name="tp" checked><div class="grow"><b>promo_dec</b> <span class="chip ok">Approved</span><div class="xs dim">Marketing · en_US · "Hi {{1}}, our December sale starts…"</div></div></label>
+              <label class="row card" style="padding:9px 11px;gap:10px"><input type="radio" name="tp"><div class="grow"><b>restock_alert</b> <span class="chip ok">Approved</span><div class="xs dim">Marketing · en_US</div></div></label>
+              <label class="row card" style="padding:9px 11px;gap:10px"><input type="radio" name="tp"><div class="grow"><b>order_update</b> <span class="chip ok">Approved</span><div class="xs dim">Utility · en_US</div></div></label>
+            </div>
+          </div>
+        </div>
+        <div class="row mt2" style="justify-content:flex-end"><button class="btn" data-tab-jump="b-list">Cancel</button><button class="btn primary">Next: audience →</button></div>
+      </div>
+
+      <div class="panel" data-group="bt" id="b-tpl">
+        <div class="note mb" data-n="3">Templates are grouped by number (WABA). Numbers sharing one WABA show the same templates. Sync and submit act on the chosen number's WABA only.</div>
+        <div class="card flat mb" data-num="sales">
+          <div class="card-head"><div class="row"><span class="badge sales"><span class="nbdot c-sales"></span>Sales</span><span class="xs dim">WABA 5530…2210</span></div><div class="row"><button class="btn sm not-viewer">⟳ Sync from Meta</button><button class="btn sm primary not-viewer">＋ New template</button></div></div>
+          <table class="tbl"><tbody><tr><td><b>promo_dec</b></td><td>Marketing</td><td><span class="chip ok">Approved</span></td><td class="dim">en_US</td></tr><tr><td><b>order_update</b></td><td>Utility</td><td><span class="chip ok">Approved</span></td><td class="dim">en_US</td></tr><tr><td><b>restock_alert</b></td><td>Marketing</td><td><span class="chip warn">Pending</span></td><td class="dim">en_US</td></tr></tbody></table>
+        </div>
+        <div class="card flat mb" data-num="support">
+          <div class="card-head"><div class="row"><span class="badge support"><span class="nbdot c-support"></span>Support</span><span class="xs dim">WABA 9918…4471</span></div><div class="row"><button class="btn sm not-viewer">⟳ Sync from Meta</button><button class="btn sm primary not-viewer">＋ New template</button></div></div>
+          <table class="tbl"><tbody><tr><td><b>ticket_update</b></td><td>Utility</td><td><span class="chip ok">Approved</span></td><td class="dim">en_US</td></tr><tr><td><b>outage_notice</b></td><td>Utility</td><td><span class="chip ok">Approved</span></td><td class="dim">en_US</td></tr></tbody></table>
+        </div>
+        <div class="card flat" data-num="kandy">
+          <div class="card-head"><div class="row"><span class="badge kandy"><span class="nbdot c-kandy"></span>Kandy Branch</span><span class="xs dim">WABA 2281…1928</span></div><div class="row"><button class="btn sm not-viewer">⟳ Sync from Meta</button><button class="btn sm primary not-viewer">＋ New template</button></div></div>
+          <table class="tbl"><tbody><tr><td><b>hours_update</b></td><td>Utility</td><td><span class="chip bad">Rejected</span></td><td class="dim">en_US</td></tr></tbody></table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="assets/wireframe.js"></script>
+<script>
+  document.addEventListener('click', function (e) {
+    var j = e.target.closest('[data-tab-jump]'); if (!j) return;
+    var b = document.querySelector('[data-tab="' + j.dataset.tabJump + '"]'); if (b) b.click();
+  });
+  document.addEventListener('wf:view', function (e) {
+    if (e.detail === 'viewer') { var b = document.querySelector('[data-tab="b-list"]'); if (b) b.click(); }
+  });
+</script>
+</body>
+</html>

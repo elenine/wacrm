@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "@/db";
 import { contacts, conversations, notifications, profiles } from "@/db/schema";
+import { userHasNumberRole } from "@/db/services/number-access";
 import { publishRealtimeEvent } from "@/lib/realtime/publish";
 
 /**
@@ -46,6 +47,16 @@ export async function assignConversation(
       )
       .limit(1);
     if (!member) {
+      validAssigneeId = null;
+    } else if (
+      !(await userHasNumberRole(
+        db,
+        args.accountId,
+        validAssigneeId,
+        existing.whatsappConfigId,
+        "agent",
+      ))
+    ) {
       validAssigneeId = null;
     }
   }

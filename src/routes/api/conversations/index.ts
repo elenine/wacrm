@@ -6,6 +6,14 @@ import { fetchContactTagsMap } from "@/db/services/contacts";
 import { serializeConversationRealtime } from "@/db/services/conversations";
 import { isUuid } from "@/lib/api/v1/pagination";
 import { getCurrentAccount, requireRole, toErrorResponse } from "@/lib/auth/account";
+import {
+  configFilterSql,
+  contactVisibilitySql,
+  loadNumberAccess,
+  readRequestedScope,
+  requireNumberRole,
+  resolveScope,
+} from "@/lib/auth/number-access";
 import { runAutomationsForTrigger } from "@/lib/automations/engine";
 import { findExistingContact, isUniqueViolation } from "@/lib/contacts/dedupe";
 import { publishRealtimeEvent } from "@/lib/realtime/publish";
@@ -27,8 +35,7 @@ export const Route = createFileRoute("/api/conversations/")({
           const url = new URL(request.url);
           const status = url.searchParams.get("status")?.trim() || null;
           const assigned = url.searchParams.get("assigned")?.trim() || null;
-          const whatsappConfigId =
-            url.searchParams.get("whatsappConfigId")?.trim() || null;
+          const requestedScope = readRequestedScope(request);
           const search = url.searchParams.get("search")?.trim() || null;
           const unreadOnly = url.searchParams.get("unreadOnly");
 
@@ -63,15 +70,21 @@ export const Route = createFileRoute("/api/conversations/")({
             }
           }
 
-          if (whatsappConfigId) {
-            if (!isUuid(whatsappConfigId)) {
-              return Response.json(
-                { error: "Invalid whatsappConfigId" },
-                { status: 400 },
-              );
-            }
-            filters.push(eq(conversations.whatsappConfigId, whatsappConfigId));
+          if (requestedScope && !isUuid(requestedScope)) {
+            return Response.json(
+              { error: "Invalid whatsappConfigId" },
+              { status: 400 },
+            );
           }
+          // Intersect the sidebar scope with the numbers the caller may see.
+          const access = await loadNumberAccess(ctx);
+          const scope = resolveScope(access, requestedScope);
+          const numberFilter = configFilterSql(
+            conversations.whatsappConfigId,
+            access,
+            scope,
+          );
+          if (numberFilter) filters.push(numberFilter);
 
           if (search) {
             const pattern = `%${escapeLike(search)}%`;
@@ -154,6 +167,20 @@ export const Route = createFileRoute("/api/conversations/")({
               ? body.whatsapp_config_id.trim()
               : "";
 
+          if (rawConfigId && !isUuid(rawConfigId)) {
+            return Response.json(
+              { error: "Invalid whatsapp_config_id" },
+              { status: 400 },
+            );
+          }
+          // New chats need at least "agent" on the number they start from
+          // (no number given = the workspace default number).
+          const sendAccess = await requireNumberRole(
+            ctx,
+            rawConfigId || null,
+            "agent",
+          );
+
           let contactRow: typeof contacts.$inferSelect | undefined;
           let contactCreated = false;
 
@@ -164,6 +191,7 @@ export const Route = createFileRoute("/api/conversations/")({
                 { status: 400 },
               );
             }
+            const visibility = contactVisibilitySql(sendAccess, ctx.userId);
             const [found] = await ctx.db
               .select()
               .from(contacts)
@@ -171,6 +199,7 @@ export const Route = createFileRoute("/api/conversations/")({
                 and(
                   eq(contacts.id, rawContactId),
                   eq(contacts.accountId, ctx.accountId),
+                  visibility,
                 ),
               )
               .limit(1);

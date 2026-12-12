@@ -10,6 +10,12 @@ import {
   inviteUrl,
 } from "@/lib/auth/invitations";
 import { isAccountRole } from "@/lib/auth/roles";
+import { whatsappConfig } from "@/db/schema";
+import { DbServiceError } from "@/db/services/errors";
+import {
+  deriveMemberAccountRole,
+  parseNumberGrants,
+} from "@/lib/account/member-create";
 import { getEnvValue } from "@/lib/env";
 import { getT } from "@/lib/i18n/translate";
 import {
@@ -117,15 +123,47 @@ export const Route = createFileRoute("/api/account/invitations/")({
             role?: unknown;
             expiresInDays?: unknown;
             label?: unknown;
+            workspace_role?: unknown;
+            number_access?: unknown;
           } | null;
 
-          const role = body?.role;
-          if (!isAccountRole(role) || role === "owner") {
+          // `workspace_role` ("admin" | "member") is the new shape; `role`
+          // is still accepted. Members carry per-number access instead.
+          const requestedRole =
+            body?.workspace_role === "admin"
+              ? "admin"
+              : body?.workspace_role === "member"
+                ? "member"
+                : body?.role;
+          if (
+            requestedRole !== "member" &&
+            (!isAccountRole(requestedRole) || requestedRole === "owner")
+          ) {
             return Response.json(
               { error: t("account.invitations.roleInvalid") },
               { status: 400 },
             );
           }
+          const configRows = await ctx.db
+            .select({ id: whatsappConfig.id })
+            .from(whatsappConfig)
+            .where(eq(whatsappConfig.accountId, ctx.accountId));
+          const grants =
+            requestedRole === "admin"
+              ? []
+              : parseNumberGrants(
+                  body?.number_access,
+                  configRows.map((c) => c.id),
+                );
+          if (requestedRole !== "admin" && grants.length === 0) {
+            throw new DbServiceError(
+              400,
+              "needs_number",
+              "Members need access to at least one WhatsApp number",
+            );
+          }
+          const role: "admin" | "agent" | "viewer" =
+            requestedRole === "admin" ? "admin" : deriveMemberAccountRole(grants);
 
           const expiresInDays =
             typeof body?.expiresInDays === "number"
@@ -160,6 +198,10 @@ export const Route = createFileRoute("/api/account/invitations/")({
               role,
               createdByUserId: ctx.userId,
               label,
+              numberAccess: grants.map((g) => ({
+                whatsapp_config_id: g.whatsappConfigId,
+                role: g.role,
+              })),
               expiresAt,
             })
             .returning();

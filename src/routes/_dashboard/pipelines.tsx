@@ -29,6 +29,7 @@ import { GitBranch, Plus, ChevronDown, Settings } from 'lucide-react';
 import { toast } from 'sonner';
 import { useCan } from '@/hooks/use-can';
 import { useAuth } from '@/hooks/use-auth';
+import { ScopeGate } from '@/components/numbers/scope-gate';
 import { GatedButton } from '@/components/ui/gated-button';
 
 const tSidebar = getT('Sidebar');
@@ -303,22 +304,25 @@ function PipelinesPage() {
 
   if (loading) {
     return (
-      <div className="space-y-6">
-        <div className="flex items-center justify-between">
-          <div className="h-8 w-48 animate-pulse rounded bg-muted" />
-          <div className="h-9 w-28 animate-pulse rounded-lg bg-muted" />
+      <ScopeGate>
+        <div className="space-y-6">
+          <div className="flex items-center justify-between">
+            <div className="h-8 w-48 animate-pulse rounded bg-muted" />
+            <div className="h-9 w-28 animate-pulse rounded-lg bg-muted" />
+          </div>
+          <div className="flex gap-3">
+            {[1, 2, 3, 4, 5].map((i) => (
+              <div key={i} className="h-96 w-72 animate-pulse rounded-xl bg-muted/50" />
+            ))}
+          </div>
         </div>
-        <div className="flex gap-3">
-          {[1, 2, 3, 4, 5].map((i) => (
-            <div key={i} className="h-96 w-72 animate-pulse rounded-xl bg-muted/50" />
-          ))}
-        </div>
-      </div>
+      </ScopeGate>
     );
   }
 
   return (
-    <div className="space-y-6">
+    <ScopeGate>
+      <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -499,6 +503,7 @@ function PipelinesPage() {
           void refreshDeals();
         }}
       />
-    </div>
+      </div>
+    </ScopeGate>
   );
 }

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>03 WhatsApp numbers</title>
+<link rel="stylesheet" href="assets/wireframe.css">
+</head>
+<body data-title="03 · Settings → WhatsApp numbers">
+<div id="wfbar"></div>
+<div class="shell">
+  <aside data-sidebar data-active="settings"></aside>
+  <div class="main">
+    <div class="topbar"><h2>Settings</h2><span class="badge"><span class="dim">Scope:</span> <b data-scope-label>All my numbers</b></span></div>
+    <div class="content flush">
+      <nav class="rail">
+        <a href="#">▦ Overview</a>
+        <div class="grp">Account</div><a href="#">Your profile</a><a href="#">Login &amp; security</a><a href="#">Appearance</a>
+        <div class="grp">Workspace</div>
+        <a class="active only-admin" href="03-numbers-list.html">WhatsApp numbers</a>
+        <a href="#">Templates</a><a href="#">Quick replies</a><a href="#">Inbox</a><a href="#">Fields &amp; tags</a><a href="#">Deals &amp; currency</a>
+        <a class="only-admin" href="06-team-members.html">Team members</a><a href="#">API keys</a>
+      </nav>
+      <div style="flex:1;overflow:auto;padding:20px">
+        <!-- non admin -->
+        <div class="not-admin">
+          <div class="empty card"><div class="big">🔒</div><h3>WhatsApp numbers management is for Admins</h3>
+            <p class="mt">Agents and Viewers do not see this settings section. A <b>Manager</b> of a number sees only their own number's settings (screen 05) from a ⚙ link in the number switcher.</p></div>
+        </div>
+        <div class="only-admin">
+          <div class="page-head">
+            <div><h1>WhatsApp numbers</h1><p>Connect several numbers. Each one has its own name, colour, access list and configuration.</p></div>
+            <a class="btn primary" href="04-add-number-wizard.html">＋ Add number</a>
+          </div>
+
+          <div class="card flat">
+            <table class="tbl">
+              <thead><tr><th>Number</th><th>Status</th><th>Hours</th><th>Team</th><th>Active flows</th><th></th></tr></thead>
+              <tbody data-auth-only>
+                <tr data-num="sales">
+                  <td><div class="row"><span class="nbdot lg c-sales">S</span><div><b>Sales</b> <span class="chip admin">Default</span><div class="xs dim">+94 77 123 4567 · Lanka Traders ✓ verified</div></div></div></td>
+                  <td><span class="chip ok">● Connected</span><div class="xs dim">Registered · webhook subscribed</div></td>
+                  <td><span class="chip ok">Open now</span><div class="xs dim">Mon–Fri 09–17</div></td>
+                  <td><div class="stack"><span class="avatar sm">NP</span><span class="avatar sm">AF</span><span class="avatar sm">KS</span><span class="avatar sm">RB</span></div> <span class="xs dim">4</span></td>
+                  <td>3 flows · 2 automations</td>
+                  <td><div class="row"><a class="btn sm" href="05-number-settings.html">Settings</a><div class="dd"><button class="btn sm ghost" data-toggle="m1">⋯</button><div class="menu hidden" id="m1"><div class="mi" data-noop>Set as default (already)</div><div class="mi">Verify with Meta</div><div class="mi" style="color:var(--red)">Disconnect…</div></div></div></div></td>
+                </tr>
+                <tr data-num="support">
+                  <td><div class="row"><span class="nbdot lg c-support">S</span><div><b>Support</b><div class="xs dim">+94 71 555 0101 · Lanka Traders Care ✓</div></div></div></td>
+                  <td><span class="chip ok">● Connected</span><div class="xs dim">Registered · webhook subscribed</div></td>
+                  <td><span class="chip ok">Open now</span><div class="xs dim">Daily 08–20</div></td>
+                  <td><div class="stack"><span class="avatar sm">NP</span><span class="avatar sm">AF</span><span class="avatar sm">DJ</span><span class="avatar sm">RB</span></div> <span class="xs dim">4</span></td>
+                  <td>1 flow · 1 automation</td>
+                  <td><div class="row"><a class="btn sm" href="05-number-settings.html">Settings</a><div class="dd"><button class="btn sm ghost" data-toggle="m2">⋯</button><div class="menu hidden" id="m2"><div class="mi">Set as default</div><div class="mi">Verify with Meta</div><div class="mi" style="color:var(--red)">Disconnect…</div></div></div></div></td>
+                </tr>
+                <tr data-num="kandy">
+                  <td><div class="row"><span class="nbdot lg c-kandy">K</span><div><b>Kandy Branch</b><div class="xs dim">+94 81 222 3344 · Lanka Traders Kandy</div></div></div></td>
+                  <td><span class="chip warn">● Registration pending</span><div class="xs dim">Two-step PIN needed — <a href="05-number-settings.html#t-conn" style="color:var(--primary)">fix</a></div></td>
+                  <td><span class="chip">Closed</span><div class="xs dim">Mon–Sat 09–18</div></td>
+                  <td><div class="stack"><span class="avatar sm">NP</span><span class="avatar sm">AF</span><span class="avatar sm">DJ</span></div> <span class="xs dim">3</span></td>
+                  <td>— none</td>
+                  <td><div class="row"><a class="btn sm" href="05-number-settings.html">Settings</a><div class="dd"><button class="btn sm ghost" data-toggle="m3">⋯</button><div class="menu hidden" id="m3"><div class="mi">Set as default</div><div class="mi">Verify with Meta</div><div class="mi" style="color:var(--red)">Disconnect…</div></div></div></div></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="notes">
+            <div class="note" data-n="1"><b>Name + colour</b> are what users recognise everywhere (switcher, inbox badges, flows "Runs on", dashboards). The display number comes from Meta and is read-only.</div>
+            <div class="note" data-n="2"><b>Default</b> number is the fallback when a request doesn't name a number (e.g. the public API). Exactly one default per workspace.</div>
+            <div class="note" data-n="3">The <b>Team</b> column is the number's access list (Owner/Admin are always included). Click the avatars to open the Access tab. The same list is edited per user in Team members (06).</div>
+          </div>
+
+          <details class="mt2 card">
+            <summary style="cursor:pointer;font-weight:600">Empty state — before the first number is connected</summary>
+            <div class="empty"><div class="big">📱</div><h3>Connect your first WhatsApp number</h3><p class="mt">You'll need a Phone Number ID, WABA ID and a System User access token from Meta.</p><p class="mt"><a class="btn primary" href="04-add-number-wizard.html">＋ Add number</a></p></div>
+          </details>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="assets/wireframe.js"></script>
+</body>
+</html>

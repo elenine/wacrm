@@ -1,8 +1,9 @@
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, or } from 'drizzle-orm';
 import { createFileRoute } from '@tanstack/react-router';
-import { messageTemplates } from '@/db/schema';
+import { messageTemplates, whatsappConfig } from '@/db/schema';
 import { serializeTemplate } from '@/db/serializers';
 import { getCurrentAccount, toErrorResponse } from '@/lib/auth/account';
+import { allowedConfigIds, loadNumberAccess } from '@/lib/auth/number-access';
 
 export const Route = createFileRoute('/api/whatsapp/templates/')({
   server: {
@@ -20,6 +21,36 @@ export const Route = createFileRoute('/api/whatsapp/templates/')({
           }
           if (wabaId) {
             conditions.push(eq(messageTemplates.wabaId, wabaId));
+          }
+
+          // Members only see templates of the WABAs behind their numbers
+          // (plus legacy templates that were never tied to a WABA).
+          const access = await loadNumberAccess(ctx);
+          if (!access.isAdmin) {
+            const ids = allowedConfigIds(access);
+            const wabaRows = ids.length
+              ? await ctx.db
+                  .select({ wabaId: whatsappConfig.wabaId })
+                  .from(whatsappConfig)
+                  .where(
+                    and(
+                      eq(whatsappConfig.accountId, ctx.accountId),
+                      inArray(whatsappConfig.id, ids),
+                    ),
+                  )
+              : [];
+            const wabaIds = [
+              ...new Set(
+                wabaRows.map((r) => r.wabaId).filter((w): w is string => !!w),
+              ),
+            ];
+            const wabaScope = wabaIds.length
+              ? or(
+                  isNull(messageTemplates.wabaId),
+                  inArray(messageTemplates.wabaId, wabaIds),
+                )
+              : isNull(messageTemplates.wabaId);
+            if (wabaScope) conditions.push(wabaScope);
           }
 
           const rows = await ctx.db

@@ -17,7 +17,11 @@ import {
   Loader2,
 } from "lucide-react";
 
+import { useAuth } from "@/hooks/use-auth";
 import { useCan } from "@/hooks/use-can";
+import { useNumberScope } from "@/hooks/use-number-scope";
+import { ScopeGate } from "@/components/numbers/scope-gate";
+import { RunsOnBadges } from "@/components/numbers/runs-on-picker";
 import { getT } from "@/lib/i18n/translate";
 import type { Automation } from "@/types";
 import { Button } from "@/components/ui/button";
@@ -65,30 +69,39 @@ export const Route = createFileRoute("/_dashboard/automations/")({
   component: AutomationsPage,
 });
 
+type AutomationRow = Automation & { can_edit?: boolean };
+
 function AutomationsPage() {
   const navigate = useNavigate();
-  const canCreate = useCan("send-messages");
+  const canCreateBase = useCan("send-messages");
+  const { isWorkspaceAdmin, hasAnyNumberRole } = useAuth();
+  const { scope, appendScope, canActInScope } = useNumberScope();
+  const canCreate =
+    canCreateBase &&
+    (scope === "all"
+      ? isWorkspaceAdmin || hasAnyNumberRole("manager")
+      : canActInScope("manager"));
   const t = useTranslations("Automations.list");
   const tGate = useTranslations("GatedButton");
-  const [automations, setAutomations] = useState<Automation[] | null>(null);
+  const [automations, setAutomations] = useState<AutomationRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<Automation | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<AutomationRow | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch("/api/automations");
+      const res = await fetch(appendScope("/api/automations"));
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(body?.error ?? t("loadFailed"));
       }
-      const data = (await res.json()) as { automations?: Automation[] };
+      const data = (await res.json()) as { automations?: AutomationRow[] };
       setError(null);
       setAutomations(data.automations ?? []);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("loadFailed"));
     }
-  }, [t]);
+  }, [t, appendScope]);
 
   useEffect(() => {
     let active = true;
@@ -154,27 +167,32 @@ function AutomationsPage() {
 
   if (error) {
     return (
-      <div className="flex h-64 flex-col items-center justify-center gap-2">
-        <p className="text-sm text-red-400">{error}</p>
-        <Button variant="outline" onClick={() => window.location.reload()}>
-          {t("retry")}
-        </Button>
-      </div>
+      <ScopeGate>
+        <div className="flex h-64 flex-col items-center justify-center gap-2">
+          <p className="text-sm text-red-400">{error}</p>
+          <Button variant="outline" onClick={() => window.location.reload()}>
+            {t("retry")}
+          </Button>
+        </div>
+      </ScopeGate>
     );
   }
 
   if (automations === null) {
     return (
-      <div className="flex h-64 items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-primary" />
-      </div>
+      <ScopeGate>
+        <div className="flex h-64 items-center justify-center">
+          <Loader2 className="h-6 w-6 animate-spin text-primary" />
+        </div>
+      </ScopeGate>
     );
   }
 
-  const showTemplates = automations.length < 3;
+  const showTemplates = automations.length < 3 && canCreate;
 
   return (
-    <div className="space-y-6">
+    <ScopeGate>
+      <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-foreground">{t("title")}</h1>
@@ -277,7 +295,8 @@ function AutomationsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+      </div>
+    </ScopeGate>
   );
 }
 
@@ -290,7 +309,7 @@ function AutomationCard({
   onDelete,
   t,
 }: {
-  automation: Automation;
+  automation: AutomationRow;
   onToggle: (next: boolean) => void;
   onEdit: () => void;
   onDuplicate: () => void;
@@ -298,6 +317,7 @@ function AutomationCard({
   onDelete: () => void;
   t: ReturnType<typeof useTranslations>;
 }) {
+  const canEdit = automation.can_edit !== false;
   const tTriggers = useTranslations("Automations.builder.triggers");
   const tRelative = useTranslations("Automations.relative");
   const meta = triggerMeta(automation.trigger_type);
@@ -342,6 +362,10 @@ function AutomationCard({
             >
               {triggerLabel}
             </span>
+            <RunsOnBadges
+              appliesToAll={automation.applies_to_all_numbers}
+              selectedIds={automation.whatsapp_config_ids}
+            />
             <span className="tabular-nums">
               {automation.execution_count === 1
                 ? t("runs", { count: automation.execution_count })
@@ -355,6 +379,7 @@ function AutomationCard({
         <div className="flex items-center gap-3">
           <Switch
             checked={automation.is_active}
+            disabled={!canEdit}
             onCheckedChange={(v) => onToggle(!!v)}
             aria-label={automation.is_active ? t("deactivate") : t("activate")}
           />
@@ -371,19 +396,25 @@ function AutomationCard({
                 <Pencil className="h-4 w-4" />
                 {t("edit")}
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={onDuplicate}>
-                <Copy className="h-4 w-4" />
-                {t("duplicate")}
-              </DropdownMenuItem>
+              {canEdit && (
+                <DropdownMenuItem onClick={onDuplicate}>
+                  <Copy className="h-4 w-4" />
+                  {t("duplicate")}
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onClick={onLogs}>
                 <FileText className="h-4 w-4" />
                 {t("viewLogs")}
               </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onClick={onDelete}>
-                <Trash2 className="h-4 w-4" />
-                {t("delete")}
-              </DropdownMenuItem>
+              {canEdit && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem variant="destructive" onClick={onDelete}>
+                    <Trash2 className="h-4 w-4" />
+                    {t("delete")}
+                  </DropdownMenuItem>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>

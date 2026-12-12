@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>01 Sidebar number switcher</title>
+<link rel="stylesheet" href="assets/wireframe.css">
+<style>
+  .fr aside.sidebar { height: 600px; border-right: 0; }
+  .frcol { display: flex; flex-direction: column; gap: 8px; }
+  .mobile { width: 300px; height: 600px; position: relative; background: var(--bg); border: 1px solid var(--border); border-radius: 22px; overflow: hidden; }
+  .mobile .mtop { height: 48px; background: var(--card); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 10px; padding: 0 12px; }
+  .mobile .dim-bg { position: absolute; inset: 48px 0 0 0; background: rgba(0,0,0,.55); }
+  .mobile aside.sidebar { position: absolute; left: 0; top: 48px; bottom: 0; width: 256px; height: auto; z-index: 3; box-shadow: 8px 0 30px rgba(0,0,0,.5); }
+</style>
+</head>
+<body data-title="01 · Sidebar number switcher" data-viewas="none">
+<div id="wfbar"></div>
+<div class="content" style="max-width:1200px;margin:0 auto">
+  <div class="page-head">
+    <div>
+      <h1>Sidebar number switcher</h1>
+      <p>Sits right under the logo. The selected scope filters everything below it: Inbox, Flows, Automations, Broadcasts, Templates, Dashboard, Notifications and AI.</p>
+    </div>
+  </div>
+
+  <div class="grid3">
+    <div class="frcol fr">
+      <div class="frame"><div class="frame-cap">A · Admin / Owner — 3 numbers (dropdown open)</div>
+        <div class="shell framed"><aside data-sidebar data-view="admin" data-open="1" data-active="inbox"></aside></div></div>
+      <div class="note" data-n="1">Click the switcher to change scope. <b>All my numbers</b> shows a combined unread count. Admins see <b>Manage numbers</b> at the bottom of the list.</div>
+    </div>
+    <div class="frcol fr">
+      <div class="frame"><div class="frame-cap">B · Kasun — Agent on Sales only</div>
+        <div class="shell framed"><aside data-sidebar data-view="agent" data-active="inbox"></aside></div></div>
+      <div class="note" data-n="2">One number only: the switcher is <b>non-interactive</b> (no chevron) and just labels the current number and role. There is no "All" option and no "Manage numbers" link.</div>
+    </div>
+    <div class="frcol fr">
+      <div class="frame"><div class="frame-cap">C · Dilani — Viewer on Support + Kandy (dropdown open)</div>
+        <div class="shell framed"><aside data-sidebar data-view="viewer" data-open="1" data-active="inbox"></aside></div></div>
+      <div class="note" data-n="3">Two numbers, both read-only. Each row shows <b>my role on that number</b>. Different numbers can carry different roles for the same user.</div>
+    </div>
+  </div>
+
+  <h2 class="mt2 mb">Variants</h2>
+  <div class="grid2">
+    <div class="col">
+      <div class="frame"><div class="frame-cap">D · Collapsed switcher with a single number selected (Admin)</div>
+        <div class="shell framed"><aside data-sidebar data-view="admin" data-fixed-scope="support" data-active="flows" style="height:300px"></aside><div class="main"><div class="content"><span class="badge support"><span class="nbdot c-support"></span>Scope: Support</span><p class="dim mt">Page content is filtered to Support. The scope chip also appears in page headers so it is never ambiguous.</p></div></div></div></div>
+      <div class="frame"><div class="frame-cap">E · User with no numbers assigned</div>
+        <div class="shell framed" style="height:auto"><aside id="nonum" class="sidebar"></aside><div class="main"><div class="content"><p class="dim">See screen 12 for the full empty state.</p></div></div></div></div>
+    </div>
+    <div class="col" style="align-items:center">
+      <div class="frame-cap" style="border:1px solid var(--border);border-radius:8px;width:300px">F · Mobile drawer</div>
+      <div class="mobile">
+        <div class="mtop"><span style="font-size:18px">☰</span><b>wacrm</b><span class="grow"></span><span class="badge sales"><span class="nbdot c-sales"></span>Sales</span></div>
+        <div class="dim-bg"></div>
+        <aside data-sidebar data-view="admin" data-active="inbox" data-open="1"></aside>
+      </div>
+      <div class="note" style="width:300px" data-n="4">On mobile the same switcher lives at the top of the drawer; the scope chip stays visible in the top bar after the drawer closes.</div>
+    </div>
+  </div>
+
+  <div class="notes">
+    <div class="note" data-n="5"><b>Persistence:</b> the selected scope is stored in the URL (<code>?wa=&lt;numberId&gt;</code>) and in localStorage, so reloads and shared links keep the scope.</div>
+    <div class="note" data-n="6"><b>Server enforcement:</b> the client only <i>requests</i> a scope. Every API call computes <code>requested ∩ allowed numbers</code>. A forged <code>?wa=</code> for a number the user cannot access returns 403 (see screen 12).</div>
+    <div class="note" data-n="7"><b>Unread counts</b> are per number and respect access; a number the user cannot see never contributes to any count.</div>
+  </div>
+</div>
+<script src="assets/wireframe.js"></script>
+<script>
+  // frame E: a sidebar with zero numbers (static markup, no view)
+  document.getElementById('nonum').innerHTML =
+    '<div class="sb-logo"><i>💬</i><span>wacrm</span></div>' +
+    '<div class="switcher-wrap"><button class="switcher static"><span class="avatar sm">–</span><span class="meta"><b>No numbers</b><span>Ask your admin for access</span></span></button></div>' +
+    '<div class="sb-nav"><a><span class="ic">⚙</span><span>Settings</span></a></div>';
+  document.getElementById('nonum').style.height = '200px';
+</script>
+</body>
+</html>

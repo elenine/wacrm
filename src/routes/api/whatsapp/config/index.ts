@@ -1,6 +1,17 @@
 import { and, eq, ne } from 'drizzle-orm';
 import { createFileRoute } from '@tanstack/react-router';
-import { whatsappConfig } from '@/db/schema';
+import {
+  profiles,
+  whatsappConfig,
+  whatsappNumberMembers,
+  whatsappNumberSettings,
+} from '@/db/schema';
+import {
+  detachNumberFromRunsOn,
+  ensureNumberSettings,
+} from '@/db/services/number-settings';
+import { allowedConfigIds, loadNumberAccess } from '@/lib/auth/number-access';
+import { inArray, sql } from 'drizzle-orm';
 import { setDefaultWhatsappConfig } from '@/db/services/whatsapp';
 import { DbServiceError } from '@/db/services/errors';
 import { isUuid } from '@/lib/api/v1/pagination';
@@ -97,19 +108,60 @@ export const Route = createFileRoute('/api/whatsapp/config/')({
           const listOnly = url.searchParams.get('list') === '1';
           const requestedId = url.searchParams.get('id');
 
+          const access = await loadNumberAccess(ctx);
+
           if (listOnly) {
-            const { configs, error: listErr } = await listWhatsAppConfigs(
-              ctx.db,
-              ctx.accountId,
-            );
+            const { configs: allConfigs, error: listErr } =
+              await listWhatsAppConfigs(ctx.db, ctx.accountId);
             if (listErr) {
               return Response.json(
                 { error: t('whatsappConfig.fetchFailed') },
                 { status: 500 },
               );
             }
+            // Members only see the numbers they have access to, and never
+            // the Meta identifiers / verify-token flag.
+            const configs = allConfigs.filter(
+              (c) => c.id && access.roles.has(c.id),
+            );
+            const ids = configs.map((c) => c.id as string);
+            const settingsRows = ids.length
+              ? await ctx.db
+                  .select()
+                  .from(whatsappNumberSettings)
+                  .where(inArray(whatsappNumberSettings.whatsappConfigId, ids))
+              : [];
+            const settingsById = new Map(
+              settingsRows.map((r) => [r.whatsappConfigId, r]),
+            );
+            const grantCounts = ids.length
+              ? await ctx.db
+                  .select({
+                    id: whatsappNumberMembers.whatsappConfigId,
+                    n: sql<number>`count(*)::int`,
+                  })
+                  .from(whatsappNumberMembers)
+                  .where(inArray(whatsappNumberMembers.whatsappConfigId, ids))
+                  .groupBy(whatsappNumberMembers.whatsappConfigId)
+              : [];
+            const grantById = new Map(grantCounts.map((r) => [r.id, r.n]));
+            const [adminCountRow] = await ctx.db
+              .select({ n: sql<number>`count(*)::int` })
+              .from(profiles)
+              .where(
+                and(
+                  eq(profiles.accountId, ctx.accountId),
+                  inArray(profiles.accountRole, ['owner', 'admin']),
+                ),
+              );
+            const adminCount = adminCountRow?.n ?? 0;
             return Response.json({
               configs: configs.map((c) => ({
+                color: settingsById.get(c.id as string)?.color ?? 'violet',
+                avatar_url: settingsById.get(c.id as string)?.avatarUrl ?? null,
+                member_count:
+                  adminCount + (grantById.get(c.id as string) ?? 0),
+                my_role: access.roles.get(c.id as string) ?? null,
                 id: c.id,
                 account_id: c.account_id,
                 user_id: c.user_id,
@@ -117,7 +169,7 @@ export const Route = createFileRoute('/api/whatsapp/config/')({
                 display_phone_number: c.display_phone_number ?? null,
                 verified_name: c.verified_name ?? null,
                 is_default: Boolean(c.is_default),
-                phone_number_id: c.phone_number_id,
+                phone_number_id: access.isAdmin ? c.phone_number_id : '',
                 waba_id: c.waba_id ?? null,
                 status: c.status,
                 connected_at: c.connected_at ?? null,
@@ -126,11 +178,26 @@ export const Route = createFileRoute('/api/whatsapp/config/')({
                 last_registration_error: c.last_registration_error ?? null,
                 mirror_inbound_media: c.mirror_inbound_media !== false,
                 language_picker_enabled: c.language_picker_enabled === true,
-                has_verify_token: Boolean(c.verify_token),
+                has_verify_token: access.isAdmin ? Boolean(c.verify_token) : false,
                 created_at: c.created_at ?? null,
                 updated_at: c.updated_at ?? null,
               })),
             });
+          }
+
+          // Live connection diagnostics expose credentials-level detail, so
+          // non-admins need "manager" on the number they ask about.
+          let effectiveId = requestedId;
+          if (!access.isAdmin) {
+            const managed = allowedConfigIds(access, 'manager');
+            if (effectiveId) {
+              if (!managed.includes(effectiveId)) {
+                throw new ForbiddenError();
+              }
+            } else {
+              effectiveId = managed[0] ?? null;
+              if (!effectiveId) throw new ForbiddenError();
+            }
           }
 
           const {
@@ -138,8 +205,8 @@ export const Route = createFileRoute('/api/whatsapp/config/')({
             configs,
             error: configError,
           } = await resolveWhatsAppConfig(ctx.db, ctx.accountId, {
-            configId: requestedId,
-            strict: Boolean(requestedId),
+            configId: effectiveId,
+            strict: Boolean(effectiveId),
           });
 
           const accountsCount = configs.length;
@@ -292,6 +359,12 @@ export const Route = createFileRoute('/api/whatsapp/config/')({
             connected_count: connectedCount,
           });
         } catch (error) {
+          if (
+            error instanceof UnauthorizedError ||
+            error instanceof ForbiddenError
+          ) {
+            return toErrorResponse(error);
+          }
           console.error('Error in WhatsApp config GET:', error);
           return Response.json(
             {
@@ -621,6 +694,9 @@ export const Route = createFileRoute('/api/whatsapp/config/')({
               .returning({ id: whatsappConfig.id });
 
             savedConfigId = inserted?.id ?? null;
+            if (savedConfigId) {
+              await ensureNumberSettings(ctx.db, ctx.accountId, savedConfigId);
+            }
             if (
               isDefault === true &&
               workspaceConfigs.length > 0 &&
@@ -776,6 +852,7 @@ export const Route = createFileRoute('/api/whatsapp/config/')({
                 { status: 404 },
               );
             }
+            await detachNumberFromRunsOn(ctx.db, ctx.accountId, requestedId);
             await ctx.db
               .delete(whatsappConfig)
               .where(
@@ -796,6 +873,11 @@ export const Route = createFileRoute('/api/whatsapp/config/')({
             );
           }
 
+          for (const only of configs) {
+            if (only.id) {
+              await detachNumberFromRunsOn(ctx.db, ctx.accountId, only.id);
+            }
+          }
           await ctx.db
             .delete(whatsappConfig)
             .where(eq(whatsappConfig.accountId, ctx.accountId));

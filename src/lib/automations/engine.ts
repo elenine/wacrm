@@ -36,6 +36,7 @@ import {
 } from "@/db/services/conversations";
 import { MAX_TAG_CHAIN_DEPTH, getTagChainDepth } from "@/lib/contacts/tag-chain";
 import { getT } from "@/lib/i18n/translate";
+import { runsOnNumber } from "@/lib/numbers/runs-on";
 import { publishRealtimeEvent } from "@/lib/realtime/publish";
 import { validateInteractivePayload } from "@/lib/whatsapp/interactive";
 import { isDeliverableUrl } from "@/lib/webhooks/ssrf";
@@ -85,6 +86,7 @@ export interface DispatchInput {
   accountId: string;
   triggerType: AutomationTriggerType;
   contactId?: string | null;
+  whatsappConfigId?: string | null;
   context?: AutomationContext;
 }
 
@@ -133,11 +135,15 @@ export async function runAutomationsForTrigger(
       }
     }
 
+    let convWhatsappConfigId: string | null | undefined;
     if (input.context?.conversation_id) {
-      let conv: { id: string } | undefined;
+      let conv: { id: string; whatsappConfigId?: string | null } | undefined;
       try {
         [conv] = await db
-          .select({ id: conversations.id })
+          .select({
+            id: conversations.id,
+            whatsappConfigId: conversations.whatsappConfigId,
+          })
           .from(conversations)
           .where(
             and(
@@ -156,6 +162,7 @@ export async function runAutomationsForTrigger(
         );
         return;
       }
+      convWhatsappConfigId = conv.whatsappConfigId;
     }
 
     const rows = await db
@@ -171,8 +178,39 @@ export async function runAutomationsForTrigger(
 
     if (rows.length === 0) return;
 
+    let resolvedConfigId: string | null | undefined = input.whatsappConfigId;
+    if (
+      resolvedConfigId === undefined &&
+      rows.some((r) => r.appliesToAllNumbers === false)
+    ) {
+      if (convWhatsappConfigId !== undefined) {
+        resolvedConfigId = convWhatsappConfigId;
+      } else if (input.contactId) {
+        try {
+          const [latestConv] = await db
+            .select({ whatsappConfigId: conversations.whatsappConfigId })
+            .from(conversations)
+            .where(
+              and(
+                eq(conversations.accountId, input.accountId),
+                eq(conversations.contactId, input.contactId),
+              ),
+            )
+            .orderBy(desc(conversations.lastMessageAt))
+            .limit(1);
+          resolvedConfigId = latestConv?.whatsappConfigId ?? null;
+        } catch (err) {
+          if (!isInvalidUuidError(err)) throw err;
+          resolvedConfigId = null;
+        }
+      } else {
+        resolvedConfigId = null;
+      }
+    }
+
     for (const row of rows) {
       const automation = serializeAutomation(row) as unknown as Automation;
+      if (!runsOnNumber(automation, resolvedConfigId)) continue;
       if (!triggerMatches(automation, input.context)) continue;
       try {
         await executeAutomation(db, automation, input);

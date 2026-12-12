@@ -4,6 +4,7 @@ import {
   check,
   index,
   integer,
+  jsonb,
   pgTable,
   text,
   timestamp,
@@ -84,6 +85,9 @@ export const accountInvitations = pgTable(
       onDelete: "set null",
     }),
     label: text("label"),
+    numberAccess: jsonb("number_access")
+      .notNull()
+      .default(sql`'[]'::jsonb`),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),

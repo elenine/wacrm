@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { getDb } from '@/db';
 import { isUuid } from '@/lib/api/v1/pagination';
 import { requireRole, toErrorResponse } from '@/lib/auth/account';
+import { requireBroadcastAccess } from '@/lib/auth/number-access';
 import { getT } from '@/lib/i18n/translate';
 import {
   checkRateLimit,
@@ -41,6 +42,7 @@ export const Route = createFileRoute('/api/whatsapp/broadcast/$id/resume')({
           if (!limit.success) return rateLimitResponse(limit);
 
           const { id } = params;
+          await requireBroadcastAccess(ctx, id, 'agent');
           if (!isUuid(id)) {
             return Response.json(
               { error: 'Broadcast not found', code: 'not_found' },

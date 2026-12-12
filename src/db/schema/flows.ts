@@ -1,5 +1,6 @@
 import { desc, sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   index,
   integer,
@@ -33,6 +34,13 @@ export const flows = pgTable(
       .notNull()
       .default(sql`'{}'::jsonb`),
     entryNodeId: text("entry_node_id"),
+    appliesToAllNumbers: boolean("applies_to_all_numbers")
+      .notNull()
+      .default(true),
+    whatsappConfigIds: uuid("whatsapp_config_ids")
+      .array()
+      .notNull()
+      .default(sql`'{}'::uuid[]`),
     fallbackPolicy: jsonb("fallback_policy")
       .notNull()
       .default(
@@ -51,6 +59,10 @@ export const flows = pgTable(
     check(
       "flows_status_check",
       sql`${table.status} IN ('draft', 'active', 'archived')`,
+    ),
+    check(
+      "flows_runs_on_check",
+      sql`${table.appliesToAllNumbers} OR cardinality(${table.whatsappConfigIds}) > 0 OR ${table.status} <> 'active'`,
     ),
     check(
       "flows_trigger_type_check",

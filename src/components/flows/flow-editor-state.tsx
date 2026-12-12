@@ -50,6 +50,8 @@ import {
   type ValidationIssue,
 } from "@/lib/flows/validate";
 import { useTranslations } from "use-intl";
+import { useAuth } from "@/hooks/use-auth";
+import { canEditRunsOnClient } from "@/components/numbers/runs-on-picker";
 import { getT } from "@/lib/i18n/translate";
 import { unlinkNodeReferences } from "@/lib/flows/edges";
 import type { FlowNodeRow, FlowRow } from "@/lib/flows/types";
@@ -59,11 +61,19 @@ import { NODE_META, slugify, type BuilderNode, type NodeType } from "./shared";
 // State shape
 // ============================================================
 
+export interface KeywordConflictItem {
+  flow_id: string;
+  name: string;
+  keyword: string;
+}
+
 export interface BuilderState {
   name: string;
   description: string;
   trigger_type: "keyword" | "first_inbound_message" | "manual";
   trigger_config: Record<string, unknown>;
+  applies_to_all_numbers: boolean;
+  whatsapp_config_ids: string[];
   entry_node_id: string | null;
   status: FlowRow["status"];
   nodes: BuilderNode[];
@@ -72,6 +82,7 @@ export interface BuilderState {
 export interface FlowEditorContextValue {
   /** Immutable post-load envelope: id, created_at, fallback_policy, etc. */
   flow: FlowRow;
+  canEdit: boolean;
 
   // Authored state
   state: BuilderState;
@@ -107,6 +118,9 @@ export interface FlowEditorContextValue {
   // Actions
   save: () => Promise<boolean>;
   setStatus: (status: BuilderState["status"]) => Promise<void>;
+  forceActivate: () => Promise<void>;
+  keywordConflicts: KeywordConflictItem[] | null;
+  clearKeywordConflicts: () => void;
   deleteFlow: () => Promise<void>;
 
   /**
@@ -260,12 +274,17 @@ export function FlowEditorProvider({
 }: ProviderProps) {
   const navigate = useNavigate();
   const t = useTranslations("Flows.editorState");
+  const { isWorkspaceAdmin, numberRole } = useAuth();
 
   const [state, setStateRaw] = useState<BuilderState>(() => ({
     name: initialFlow.name,
     description: initialFlow.description ?? "",
     trigger_type: initialFlow.trigger_type,
     trigger_config: initialFlow.trigger_config as Record<string, unknown>,
+    applies_to_all_numbers: initialFlow.applies_to_all_numbers !== false,
+    whatsapp_config_ids: Array.isArray(initialFlow.whatsapp_config_ids)
+      ? initialFlow.whatsapp_config_ids
+      : [],
     entry_node_id: initialFlow.entry_node_id,
     status: initialFlow.status,
     nodes: initialNodes.map((n) => ({
@@ -276,6 +295,25 @@ export function FlowEditorProvider({
       position_y: n.position_y,
     })),
   }));
+
+  const canEdit = useMemo(
+    () =>
+      canEditRunsOnClient(isWorkspaceAdmin, numberRole, {
+        applies_to_all_numbers: initialFlow.applies_to_all_numbers,
+        whatsapp_config_ids: initialFlow.whatsapp_config_ids,
+      }),
+    [
+      isWorkspaceAdmin,
+      numberRole,
+      initialFlow.applies_to_all_numbers,
+      initialFlow.whatsapp_config_ids,
+    ],
+  );
+
+  const [keywordConflicts, setKeywordConflicts] = useState<
+    KeywordConflictItem[] | null
+  >(null);
+  const clearKeywordConflicts = useCallback(() => setKeywordConflicts(null), []);
 
   const [saving, setSaving] = useState(false);
   const latestNodesRef = useRef(state.nodes);
@@ -365,6 +403,8 @@ export function FlowEditorProvider({
           description: state.description || null,
           trigger_type: state.trigger_type,
           trigger_config: state.trigger_config,
+          applies_to_all_numbers: state.applies_to_all_numbers,
+          whatsapp_config_ids: state.whatsapp_config_ids,
           entry_node_id: state.entry_node_id,
           nodes: state.nodes,
         }),
@@ -386,8 +426,8 @@ export function FlowEditorProvider({
   }, [initialFlow.id, state, t]);
 
   // ---- Activate / Pause / Archive ----
-  const setStatus = useCallback(
-    async (next: BuilderState["status"]) => {
+  const runSetStatus = useCallback(
+    async (next: BuilderState["status"], force = false) => {
       if (next === "active" && !canActivate) {
         toast.error(t("fixIssues"));
         return;
@@ -397,18 +437,29 @@ export function FlowEditorProvider({
         // Always save first so the activation validator sees the
         // latest state — the user shouldn't have to remember "save
         // then activate".
-        if (next === "active" && !(await save())) {
+        if (next === "active" && !force && !(await save())) {
           return;
         }
-        const res = await fetch(`/api/flows/${initialFlow.id}/activate`, {
+        const url = force
+          ? `/api/flows/${initialFlow.id}/activate?force=1`
+          : `/api/flows/${initialFlow.id}/activate`;
+        const res = await fetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ status: next }),
         });
+        if (res.status === 409) {
+          const json = (await res.json().catch(() => ({}))) as {
+            conflicts?: KeywordConflictItem[];
+          };
+          setKeywordConflicts(json.conflicts ?? []);
+          return;
+        }
         if (!res.ok) {
           const json = (await res.json().catch(() => ({}))) as { error?: string };
           throw new Error(json.error ?? t("statusUpdateFailedStatus", { status: res.status }));
         }
+        setKeywordConflicts(null);
         setStateRaw((s) => ({ ...s, status: next }));
         toast.success(
           next === "active"
@@ -426,6 +477,15 @@ export function FlowEditorProvider({
     },
     [canActivate, save, initialFlow.id, t],
   );
+
+  const setStatus = useCallback(
+    async (next: BuilderState["status"]) => runSetStatus(next, false),
+    [runSetStatus],
+  );
+
+  const forceActivate = useCallback(async () => {
+    await runSetStatus("active", true);
+  }, [runSetStatus]);
 
   // ---- Delete ----
   const deleteFlow = useCallback(async () => {
@@ -528,6 +588,7 @@ export function FlowEditorProvider({
   const value = useMemo<FlowEditorContextValue>(
     () => ({
       flow: initialFlow,
+      canEdit,
       state,
       setState,
       dirty,
@@ -543,12 +604,16 @@ export function FlowEditorProvider({
       removeNode,
       save,
       setStatus,
+      forceActivate,
+      keywordConflicts,
+      clearKeywordConflicts,
       deleteFlow,
       flashKey,
       requestFlash,
     }),
     [
       initialFlow,
+      canEdit,
       state,
       setState,
       dirty,
@@ -564,6 +629,9 @@ export function FlowEditorProvider({
       removeNode,
       save,
       setStatus,
+      forceActivate,
+      keywordConflicts,
+      clearKeywordConflicts,
       deleteFlow,
       flashKey,
       requestFlash,

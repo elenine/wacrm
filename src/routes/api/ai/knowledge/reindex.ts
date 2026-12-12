@@ -1,7 +1,14 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { createFileRoute } from "@tanstack/react-router";
 import { aiKnowledgeDocuments } from "@/db/schema";
-import { requireRole, toErrorResponse } from "@/lib/auth/account";
+import {
+  ForbiddenError,
+  getCurrentAccount,
+  toErrorResponse,
+} from "@/lib/auth/account";
+import { requireNumberRole } from "@/lib/auth/number-access";
+import { hasMinRole } from "@/lib/auth/roles";
+import { isUuid } from "@/lib/api/v1/pagination";
 import {
   checkRateLimit,
   rateLimitResponse,
@@ -23,7 +30,33 @@ export const Route = createFileRoute("/api/ai/knowledge/reindex")({
     handlers: {
       POST: async ({ request }) => {
         try {
-          const { db, accountId, userId } = await requireRole(request, "admin");
+          const ctx = await getCurrentAccount(request);
+          const { db, accountId, userId } = ctx;
+
+          const body = (await request.json().catch(() => null)) as Record<
+            string,
+            unknown
+          > | null;
+          const rawConfigId = body?.whatsapp_config_id;
+          let targetConfigId: string | null = null;
+          if (
+            rawConfigId === undefined ||
+            rawConfigId === null ||
+            rawConfigId === ""
+          ) {
+            if (!hasMinRole(ctx.role, "admin")) {
+              throw new ForbiddenError();
+            }
+          } else if (typeof rawConfigId === "string" && isUuid(rawConfigId)) {
+            await requireNumberRole(ctx, rawConfigId, "manager");
+            targetConfigId = rawConfigId;
+          } else {
+            return Response.json(
+              { error: t("common.invalidId") },
+              { status: 400 },
+            );
+          }
+
           const limit = checkRateLimit(
             `ai-kb-reindex:${userId}`,
             RATE_LIMITS.adminAction,
@@ -34,9 +67,17 @@ export const Route = createFileRoute("/api/ai/knowledge/reindex")({
             .select({
               id: aiKnowledgeDocuments.id,
               content: aiKnowledgeDocuments.content,
+              whatsappConfigId: aiKnowledgeDocuments.whatsappConfigId,
             })
             .from(aiKnowledgeDocuments)
-            .where(eq(aiKnowledgeDocuments.accountId, accountId));
+            .where(
+              targetConfigId
+                ? and(
+                    eq(aiKnowledgeDocuments.accountId, accountId),
+                    eq(aiKnowledgeDocuments.whatsappConfigId, targetConfigId),
+                  )
+                : eq(aiKnowledgeDocuments.accountId, accountId),
+            );
 
           const { key: embeddingsApiKey, corrupt } = await loadEmbeddingsKey(
             db,
@@ -66,6 +107,7 @@ export const Route = createFileRoute("/api/ai/knowledge/reindex")({
                 { embeddingsApiKey },
                 doc.id,
                 doc.content,
+                doc.whatsappConfigId,
               );
               reindexed += 1;
               if (result.keywordOnly) {

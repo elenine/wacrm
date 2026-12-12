@@ -7,11 +7,13 @@ import { apiFetch } from "@/lib/api-client";
 import { getT } from "@/lib/i18n/translate";
 import type { Broadcast, WhatsAppAccountSummary } from "@/types";
 import {
-  formatWhatsAppAccountLabel,
   sortWhatsAppConfigs,
 } from "@/lib/whatsapp/config-lookup";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { NumberBadge } from "@/components/numbers/number-badge";
+import { ScopeGate } from "@/components/numbers/scope-gate";
+import { useAuth } from "@/hooks/use-auth";
+import { useNumberScope } from "@/hooks/use-number-scope";
 import {
   Table,
   TableBody,
@@ -74,7 +76,14 @@ function BroadcastsPage() {
   const t = useTranslations("Broadcasts.page");
   const tStatus = useTranslations("Broadcasts.status");
   const tGate = useTranslations("GatedButton");
-  const canCreate = useCan("send-messages");
+  const canCreateBase = useCan("send-messages");
+  const { isWorkspaceAdmin, hasAnyNumberRole, numbers: scopedNumbers } = useAuth();
+  const { scope, appendScope, canActInScope } = useNumberScope();
+  const canCreate =
+    canCreateBase &&
+    (scope === "all"
+      ? isWorkspaceAdmin || hasAnyNumberRole("agent")
+      : canActInScope("agent"));
   const [broadcasts, setBroadcasts] = useState<Broadcast[]>([]);
   const [whatsappAccounts, setWhatsappAccounts] = useState<
     WhatsAppAccountSummary[]
@@ -88,7 +97,7 @@ function BroadcastsPage() {
   const fetchBroadcasts = useCallback(async () => {
     try {
       const [broadcastsRes, configsRes] = await Promise.all([
-        apiFetch<{ broadcasts: Broadcast[] }>("/api/broadcasts"),
+        apiFetch<{ broadcasts: Broadcast[] }>(appendScope("/api/broadcasts")),
         apiFetch<{ configs: (WhatsAppAccountSummary & { created_at?: string })[] }>(
           "/api/whatsapp/config?list=1",
         ),
@@ -102,17 +111,18 @@ function BroadcastsPage() {
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, [t, appendScope]);
 
   useEffect(() => {
     let active = true;
+    setLoading(true);
     void Promise.resolve().then(() => {
       if (active) void fetchBroadcasts();
     });
     return () => {
       active = false;
     };
-  }, [fetchBroadcasts]);
+  }, [fetchBroadcasts, scope]);
 
   const anySending = useMemo(
     () => broadcasts.some((b) => b.status === "sending"),
@@ -159,25 +169,30 @@ function BroadcastsPage() {
 
   if (loading) {
     return (
-      <div className="flex h-64 items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-primary" />
-      </div>
+      <ScopeGate>
+        <div className="flex h-64 items-center justify-center">
+          <Loader2 className="h-6 w-6 animate-spin text-primary" />
+        </div>
+      </ScopeGate>
     );
   }
 
   if (error) {
     return (
-      <div className="flex h-64 flex-col items-center justify-center gap-2">
-        <p className="text-sm text-red-400">{error}</p>
-        <Button variant="outline" onClick={() => window.location.reload()}>
-          {t("retry")}
-        </Button>
-      </div>
+      <ScopeGate>
+        <div className="flex h-64 flex-col items-center justify-center gap-2">
+          <p className="text-sm text-red-400">{error}</p>
+          <Button variant="outline" onClick={() => window.location.reload()}>
+            {t("retry")}
+          </Button>
+        </div>
+      </ScopeGate>
     );
   }
 
   return (
-    <div className="space-y-6">
+    <ScopeGate>
+      <div className="space-y-6">
       {/* Top indeterminate progress bar: only visible while a broadcast
           is mid-send. Pure CSS animation so no extra deps. */}
       {anySending && (
@@ -276,9 +291,13 @@ function BroadcastsPage() {
                 const status = getBroadcastStatus(broadcast.status);
                 const channel =
                   whatsappAccounts.length > 1 && broadcast.whatsapp_config_id
-                    ? whatsappAccounts.find(
+                    ? (scopedNumbers.find(
                         (a) => a.id === broadcast.whatsapp_config_id,
-                      ) ?? null
+                      ) ??
+                      whatsappAccounts.find(
+                        (a) => a.id === broadcast.whatsapp_config_id,
+                      ) ??
+                      null)
                     : null;
                 return (
                   <TableRow
@@ -294,11 +313,7 @@ function BroadcastsPage() {
                     <TableCell className="font-medium text-foreground">
                       <div className="flex flex-wrap items-center gap-2">
                         <span>{broadcast.name}</span>
-                        {channel && (
-                          <Badge variant="outline" className="text-[10px]">
-                            {formatWhatsAppAccountLabel(channel)}
-                          </Badge>
-                        )}
+                        {channel && <NumberBadge number={channel} size="xs" />}
                       </div>
                     </TableCell>
                     <TableCell className="hidden text-muted-foreground md:table-cell">
@@ -344,6 +359,7 @@ function BroadcastsPage() {
           </Table>
         </div>
       )}
-    </div>
+      </div>
+    </ScopeGate>
   );
 }

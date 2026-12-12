@@ -5,7 +5,8 @@ import {
   assignConversation,
   serializeConversationRealtime,
 } from "@/db/services/conversations";
-import { requireRole, toErrorResponse } from "@/lib/auth/account";
+import { getCurrentAccount, toErrorResponse } from "@/lib/auth/account";
+import { requireConversationAccess } from "@/lib/auth/number-access";
 import {
   checkRateLimit,
   rateLimitResponse,
@@ -22,7 +23,8 @@ export const Route = createFileRoute("/api/ai/autoreply/$conversationId")({
     handlers: {
       POST: async ({ request, params }) => {
         try {
-          const { db, accountId, userId } = await requireRole(request, "agent");
+          const ctx = await getCurrentAccount(request);
+          const { db, accountId, userId } = ctx;
 
           const limit = checkRateLimit(
             `ai-takeover:${userId}`,
@@ -51,23 +53,7 @@ export const Route = createFileRoute("/api/ai/autoreply/$conversationId")({
           const paused = body.paused;
           const assignToMe = body.assign_to_me === true;
 
-          const [conv] = await db
-            .select({ id: conversations.id })
-            .from(conversations)
-            .where(
-              and(
-                eq(conversations.id, conversationId),
-                eq(conversations.accountId, accountId),
-              ),
-            )
-            .limit(1);
-
-          if (!conv) {
-            return Response.json(
-              { error: t("common.conversationNotFound") },
-              { status: 404 },
-            );
-          }
+          await requireConversationAccess(ctx, conversationId, "agent");
 
           if (paused) {
             const [updated] = await db

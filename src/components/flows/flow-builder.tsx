@@ -37,6 +37,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { RunsOnPicker } from '@/components/numbers/runs-on-picker';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -78,6 +79,7 @@ export function FlowBuilder() {
   const {
     state,
     setState,
+    canEdit,
     issues,
     flashKey,
     addNode: addNodeCtx,
@@ -160,6 +162,7 @@ export function FlowBuilder() {
         state={state}
         setState={setState}
         triggerIssues={issues.filter((i) => i.scope === 'trigger')}
+        canEdit={canEdit}
         t={t}
       />
 
@@ -265,11 +268,13 @@ function TriggerPanel({
   state,
   setState,
   triggerIssues,
+  canEdit,
   t,
 }: {
   state: BuilderState;
   setState: React.Dispatch<React.SetStateAction<BuilderState>>;
   triggerIssues: ValidationIssue[];
+  canEdit: boolean;
   t: ReturnType<typeof useTranslations>;
 }) {
   return (
@@ -328,6 +333,20 @@ function TriggerPanel({
             />
           </div>
         )}
+      </div>
+      <div className="mt-3 border-t border-border pt-3">
+        <RunsOnPicker
+          appliesToAll={state.applies_to_all_numbers}
+          selectedIds={state.whatsapp_config_ids}
+          disabled={!canEdit}
+          onChange={(next) =>
+            setState((s) => ({
+              ...s,
+              applies_to_all_numbers: next.appliesToAll,
+              whatsapp_config_ids: next.selectedIds,
+            }))
+          }
+        />
       </div>
       {triggerIssues.length > 0 && (
         <div className="mt-3 flex flex-col gap-1">

@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { contactCustomValues, contacts, customFields } from "@/db/schema";
 import { isUuid } from "@/lib/api/v1/pagination";
 import { requireRole, toErrorResponse } from "@/lib/auth/account";
+import { assertContactVisible } from "@/lib/auth/number-access";
 
 export const Route = createFileRoute("/api/contacts/$id/custom-values/$fieldId")(
   {
@@ -11,6 +12,7 @@ export const Route = createFileRoute("/api/contacts/$id/custom-values/$fieldId")
         DELETE: async ({ request, params }) => {
           try {
             const ctx = await requireRole(request, "agent");
+            await assertContactVisible(ctx, params.id);
             if (!isUuid(params.id) || !isUuid(params.fieldId)) {
               return Response.json(
                 { error: "Invalid contact or custom field id" },

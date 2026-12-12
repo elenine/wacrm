@@ -37,6 +37,23 @@ import {
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  RunsOnBadges,
+  RunsOnPicker,
+} from "@/components/numbers/runs-on-picker";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import {
   useFlowEditor,
@@ -48,6 +65,7 @@ export function EditorHeader() {
   const t = useTranslations("Flows.header");
   const {
     flow,
+    canEdit,
     state,
     setState,
     dirty,
@@ -56,6 +74,9 @@ export function EditorHeader() {
     canActivate,
     save,
     setStatus,
+    forceActivate,
+    keywordConflicts,
+    clearKeywordConflicts,
     deleteFlow,
   } = useFlowEditor();
 
@@ -81,9 +102,35 @@ export function EditorHeader() {
           placeholder={t("namePlaceholder")}
           spellCheck={false}
           aria-label={t("namePlaceholder")}
-          className="min-w-[120px] max-w-[340px] rounded-lg border border-transparent bg-transparent px-2 py-1 text-lg font-bold leading-tight tracking-tight text-foreground outline-none transition-colors hover:bg-muted focus:border-primary focus:bg-transparent focus:shadow-[0_0_0_3px_var(--primary-soft)]"
+          disabled={!canEdit}
+          className="min-w-[120px] max-w-[340px] rounded-lg border border-transparent bg-transparent px-2 py-1 text-lg font-bold leading-tight tracking-tight text-foreground outline-none transition-colors hover:bg-muted focus:border-primary focus:bg-transparent focus:shadow-[0_0_0_3px_var(--primary-soft)] disabled:opacity-75"
         />
         <StatusChip status={state.status} />
+        <Popover>
+          <PopoverTrigger
+            type="button"
+            className="inline-flex items-center rounded-md px-1 py-0.5 transition-colors hover:bg-muted"
+          >
+            <RunsOnBadges
+              appliesToAll={state.applies_to_all_numbers}
+              selectedIds={state.whatsapp_config_ids}
+            />
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-72 p-3">
+            <RunsOnPicker
+              appliesToAll={state.applies_to_all_numbers}
+              selectedIds={state.whatsapp_config_ids}
+              disabled={!canEdit}
+              onChange={(next) =>
+                setState((s) => ({
+                  ...s,
+                  applies_to_all_numbers: next.appliesToAll,
+                  whatsapp_config_ids: next.selectedIds,
+                }))
+              }
+            />
+          </PopoverContent>
+        </Popover>
         {dirty && (
           <span
             className="inline-flex shrink-0 items-center gap-1.5 text-[10px] font-medium uppercase tracking-wide text-amber-300"
@@ -110,68 +157,117 @@ export function EditorHeader() {
               {flow.execution_count}
             </span>
           </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => void deleteFlow()}
-            className="text-red-400 hover:bg-red-500/10 hover:text-red-300"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            {t("delete")}
-          </Button>
-          {state.status === "active" ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void setStatus("draft")}
-              disabled={activating}
-            >
-              {activating ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          {canEdit && (
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => void deleteFlow()}
+                className="text-red-400 hover:bg-red-500/10 hover:text-red-300"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {t("delete")}
+              </Button>
+              {state.status === "active" ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void setStatus("draft")}
+                  disabled={activating}
+                >
+                  {activating ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <PauseCircle className="h-3.5 w-3.5" />
+                  )}
+                  {t("pause")}
+                </Button>
               ) : (
-                <PauseCircle className="h-3.5 w-3.5" />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void setStatus("active")}
+                  disabled={activating || !canActivate}
+                  title={
+                    !canActivate ? t("fixIssues") : undefined
+                  }
+                >
+                  {activating ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <PlayCircle className="h-3.5 w-3.5" />
+                  )}
+                  {t("activate")}
+                </Button>
               )}
-              {t("pause")}
-            </Button>
-          ) : (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void setStatus("active")}
-              disabled={activating || !canActivate}
-              title={
-                !canActivate ? t("fixIssues") : undefined
-              }
-            >
-              {activating ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <PlayCircle className="h-3.5 w-3.5" />
-              )}
-              {t("activate")}
-            </Button>
+              <Button onClick={() => void save()} disabled={saving} size="sm">
+                {saving ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Save className="h-3.5 w-3.5" />
+                )}
+                {t("save")}
+              </Button>
+            </>
           )}
-          <Button onClick={() => void save()} disabled={saving} size="sm">
-            {saving ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Save className="h-3.5 w-3.5" />
-            )}
-            {t("save")}
-          </Button>
         </div>
       </div>
 
       {/* ---- description note (subtle, inline-editable) ---- */}
       <input
         value={state.description}
+        disabled={!canEdit}
         onChange={(e) =>
           setState((s) => ({ ...s, description: e.target.value }))
         }
         placeholder={t("descriptionPlaceholder")}
         aria-label={t("descriptionLabel")}
-        className="w-full max-w-[78ch] rounded-md border border-transparent bg-transparent px-2 py-1 text-[13px] text-muted-foreground outline-none transition-colors placeholder:text-muted-foreground/60 hover:bg-muted/50 focus:border-primary focus:bg-transparent focus:text-foreground"
+        className="w-full max-w-[78ch] rounded-md border border-transparent bg-transparent px-2 py-1 text-[13px] text-muted-foreground outline-none transition-colors placeholder:text-muted-foreground/60 hover:bg-muted/50 focus:border-primary focus:bg-transparent focus:text-foreground disabled:opacity-75"
       />
+
+      <Dialog
+        open={!!keywordConflicts && keywordConflicts.length > 0}
+        onOpenChange={(open) => {
+          if (!open) clearKeywordConflicts();
+        }}
+      >
+        <DialogContent className="bg-popover text-popover-foreground">
+          <DialogHeader>
+            <DialogTitle>{t("conflictTitle")}</DialogTitle>
+            <DialogDescription className="text-muted-foreground">
+              {t("conflictDescription")}
+            </DialogDescription>
+          </DialogHeader>
+          {keywordConflicts && keywordConflicts.length > 0 && (
+            <ul className="space-y-1.5 rounded-md border border-border bg-muted/40 p-3 text-xs">
+              {keywordConflicts.map((c) => (
+                <li key={`${c.flow_id}:${c.keyword}`} className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-foreground">{c.name}</span>
+                  <code className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-amber-300">
+                    {c.keyword}
+                  </code>
+                </li>
+              ))}
+            </ul>
+          )}
+          <DialogFooter>
+            <Button
+              variant="ghost"
+              onClick={clearKeywordConflicts}
+              disabled={activating}
+            >
+              {t("conflictCancel")}
+            </Button>
+            <Button
+              onClick={() => void forceActivate()}
+              disabled={activating}
+            >
+              {activating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {t("conflictProceed")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { conversations, messageReactions, messages } from "@/db/schema";
 import { serializeMessage, serializeReaction } from "@/db/serializers";
 import { isUuid } from "@/lib/api/v1/pagination";
 import { getCurrentAccount, toErrorResponse } from "@/lib/auth/account";
+import { requireConversationAccess } from "@/lib/auth/number-access";
 
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 500;
@@ -20,6 +21,8 @@ export const Route = createFileRoute("/api/conversations/$id/messages")({
               { status: 400 },
             );
           }
+
+          await requireConversationAccess(ctx, params.id, "viewer");
 
           const [conv] = await ctx.db
             .select({ id: conversations.id })

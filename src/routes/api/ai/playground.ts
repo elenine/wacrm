@@ -1,11 +1,19 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { requireRole, toErrorResponse } from "@/lib/auth/account";
+import {
+  ForbiddenError,
+  getCurrentAccount,
+  toErrorResponse,
+} from "@/lib/auth/account";
+import { requireNumberRole } from "@/lib/auth/number-access";
+import { hasMinRole } from "@/lib/auth/roles";
+import { isUuid } from "@/lib/api/v1/pagination";
 import {
   checkRateLimit,
   rateLimitResponse,
   RATE_LIMITS,
 } from "@/lib/rate-limit";
 import { loadAiConfig } from "@/lib/ai/config";
+import { loadNumberAgent, mergeNumberAgent } from "@/lib/ai/number-agent";
 import { retrieveKnowledge } from "@/lib/ai/knowledge";
 import { generateReply } from "@/lib/ai/generate";
 import { buildSystemPrompt } from "@/lib/ai/defaults";
@@ -22,7 +30,33 @@ export const Route = createFileRoute("/api/ai/playground")({
     handlers: {
       POST: async ({ request }) => {
         try {
-          const { db, accountId, userId } = await requireRole(request, "agent");
+          const ctx = await getCurrentAccount(request);
+          const { db, accountId, userId } = ctx;
+
+          const body = (await request.json().catch(() => null)) as Record<
+            string,
+            unknown
+          > | null;
+
+          const rawConfigId = body?.whatsapp_config_id;
+          let configId: string | null = null;
+          if (
+            rawConfigId === undefined ||
+            rawConfigId === null ||
+            rawConfigId === ""
+          ) {
+            if (!hasMinRole(ctx.role, "admin")) {
+              throw new ForbiddenError();
+            }
+          } else if (typeof rawConfigId === "string" && isUuid(rawConfigId)) {
+            await requireNumberRole(ctx, rawConfigId, "manager");
+            configId = rawConfigId;
+          } else {
+            return Response.json(
+              { error: t("common.invalidId") },
+              { status: 400 },
+            );
+          }
 
           const limit = checkRateLimit(
             `ai-playground:${userId}`,
@@ -30,10 +64,6 @@ export const Route = createFileRoute("/api/ai/playground")({
           );
           if (!limit.success) return rateLimitResponse(limit);
 
-          const body = (await request.json().catch(() => null)) as Record<
-            string,
-            unknown
-          > | null;
           const rawMessages = Array.isArray(body?.messages)
             ? body.messages
             : null;
@@ -63,7 +93,7 @@ export const Route = createFileRoute("/api/ai/playground")({
             );
           }
 
-          const config = await loadAiConfig(db, accountId, {
+          const baseConfig = await loadAiConfig(db, accountId, {
             requireActive: false,
           }).catch((err) => {
             console.error("[ai/playground] loadAiConfig error:", err);
@@ -72,6 +102,20 @@ export const Route = createFileRoute("/api/ai/playground")({
               status: 400,
             });
           });
+          if (!baseConfig) {
+            return Response.json(
+              {
+                error: t("ai.noAgentConfigured"),
+                code: "ai_not_configured",
+              },
+              { status: 400 },
+            );
+          }
+
+          const numberAgent = configId
+            ? await loadNumberAgent(db, configId)
+            : null;
+          const config = mergeNumberAgent(baseConfig, numberAgent);
           if (!config) {
             return Response.json(
               {
@@ -87,6 +131,8 @@ export const Route = createFileRoute("/api/ai/playground")({
             accountId,
             config,
             latestUserMessage(messages),
+            5,
+            configId,
           );
           const systemPrompt = buildSystemPrompt({
             userPrompt: config.systemPrompt,

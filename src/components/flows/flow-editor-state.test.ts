@@ -152,6 +152,8 @@ describe("appendNode", () => {
     description: "",
     trigger_type: "manual",
     trigger_config: {},
+    applies_to_all_numbers: true,
+    whatsapp_config_ids: [],
     entry_node_id: null,
     status: "draft",
     nodes: [],

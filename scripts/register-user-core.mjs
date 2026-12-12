@@ -33,6 +33,12 @@ const accountRoleEnum = pgEnum("account_role_enum", [
   "viewer",
 ]);
 
+const numberRoleEnum = pgEnum("number_role_enum", [
+  "manager",
+  "agent",
+  "viewer",
+]);
+
 const usersTable = pgTable("users", {
   id: uuid("id").defaultRandom().primaryKey(),
   email: text("email").notNull().unique(),
@@ -68,6 +74,19 @@ const profilesTable = pgTable("profiles", {
   email: text("email").notNull(),
   accountId: uuid("account_id").notNull(),
   accountRole: accountRoleEnum("account_role").notNull(),
+});
+
+const whatsappConfigTable = pgTable("whatsapp_config", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  accountId: uuid("account_id").notNull(),
+});
+
+const whatsappNumberMembersTable = pgTable("whatsapp_number_members", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  accountId: uuid("account_id").notNull(),
+  whatsappConfigId: uuid("whatsapp_config_id").notNull(),
+  userId: uuid("user_id").notNull(),
+  role: numberRoleEnum("role").notNull(),
 });
 
 export const USAGE_TEXT = `Usage: pnpm register-user [options]
@@ -356,6 +375,28 @@ export async function registerUser(db, rawInput) {
         accountId: targetAccount.id,
         accountRole: input.role,
       });
+
+      if (input.role === "agent" || input.role === "viewer") {
+        const numberRows = await tx
+          .select({ id: whatsappConfigTable.id })
+          .from(whatsappConfigTable)
+          .where(eq(whatsappConfigTable.accountId, targetAccount.id))
+          .limit(500);
+
+        if (numberRows.length > 0) {
+          await tx
+            .insert(whatsappNumberMembersTable)
+            .values(
+              numberRows.map((row) => ({
+                accountId: targetAccount.id,
+                whatsappConfigId: row.id,
+                userId: createdUser.id,
+                role: input.role,
+              })),
+            )
+            .onConflictDoNothing();
+        }
+      }
 
       return {
         userId: createdUser.id,

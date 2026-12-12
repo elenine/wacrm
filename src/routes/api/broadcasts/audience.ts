@@ -10,6 +10,7 @@ import { serializeContact } from "@/db/serializers";
 import type { AudienceConfig } from "@/lib/broadcast-audience";
 import { isUuid } from "@/lib/api/v1/pagination";
 import { getCurrentAccount, requireRole, toErrorResponse } from "@/lib/auth/account";
+import { contactVisibilitySql, loadNumberAccess } from "@/lib/auth/number-access";
 import { normalizePhoneKey } from "@/lib/contacts/dedupe";
 
 function escapeLike(value: string): string {
@@ -84,6 +85,25 @@ export const Route = createFileRoute("/api/broadcasts/audience")({
                   ).map((r) => r.contactId),
                 )
               : new Set<string>();
+
+          // Members can only target contacts they can see: everything else
+          // is treated as excluded.
+          const visibility = contactVisibilitySql(
+            await loadNumberAccess(ctx),
+            ctx.userId,
+          );
+          if (visibility) {
+            const hidden = await ctx.db
+              .select({ id: contacts.id })
+              .from(contacts)
+              .where(
+                and(
+                  eq(contacts.accountId, ctx.accountId),
+                  sql`NOT ${visibility}`,
+                ),
+              );
+            for (const row of hidden) excludedContactIds.add(row.id);
+          }
 
           // Fast CSV branch handles its own deduplication & optional creation.
           if (audience.type === "csv") {

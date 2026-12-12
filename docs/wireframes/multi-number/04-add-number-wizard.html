@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>04 Add number wizard</title>
+<link rel="stylesheet" href="assets/wireframe.css">
+</head>
+<body data-title="04 · Add WhatsApp number (wizard)" data-step="1">
+<div id="wfbar"></div>
+<div class="shell">
+  <aside data-sidebar data-active="settings"></aside>
+  <div class="main">
+    <div class="topbar"><div class="row"><a class="btn ghost sm" href="03-numbers-list.html">← Numbers</a><h2>Add WhatsApp number</h2></div><span class="chip admin">Admin only</span></div>
+    <div class="content">
+      <div style="max-width:860px;margin:0 auto">
+        <div class="stepper">
+          <div class="st" data-st="1"><b>1</b>Name &amp; colour</div>
+          <div class="st" data-st="2"><b>2</b>Meta credentials</div>
+          <div class="st" data-st="3"><b>3</b>Verify &amp; register</div>
+          <div class="st" data-st="4"><b>4</b>Who can access</div>
+        </div>
+
+        <!-- 1 -->
+        <div class="card" data-step-panel="1">
+          <h2>Name this number</h2><p>People will recognise the number by this name and colour in the sidebar, inbox and flows.</p>
+          <div class="grid2 mt2">
+            <div>
+              <div class="field"><label class="lbl">Display name</label><input class="input" value="Kandy Branch"><div class="hint">e.g. Sales, Support, Kandy Branch. Must be unique in this workspace.</div></div>
+              <div class="field"><label class="lbl">Colour</label>
+                <div class="row"><span class="swatch c-sales"></span><span class="swatch c-support"></span><span class="swatch c-kandy sel"></span><span class="swatch" style="background:oklch(0.7 0.18 250)"></span><span class="swatch" style="background:oklch(0.7 0.2 350)"></span><span class="swatch" style="background:oklch(0.8 0.15 95)"></span></div></div>
+              <div class="field"><label class="lbl">Avatar <span class="dim">(optional)</span></label><div class="row"><span class="nbdot lg c-kandy">K</span><button class="btn sm">Upload image</button></div></div>
+            </div>
+            <div class="card" style="background:var(--bg)"><h4>Preview</h4>
+              <div class="row mt"><span class="badge kandy"><span class="nbdot c-kandy"></span>Kandy Branch</span><span class="dim xs">inbox row badge</span></div>
+              <div class="switcher static mt"><span class="nbdot lg c-kandy">K</span><span class="meta"><b>Kandy Branch</b><span>+94 81 222 3344</span></span><span class="chip owner">Owner</span></div>
+              <div class="dim xs mt">sidebar switcher</div></div>
+          </div>
+          <div class="row mt2" style="justify-content:flex-end"><a class="btn" href="03-numbers-list.html">Cancel</a><button class="btn primary" data-step-next>Next →</button></div>
+        </div>
+
+        <!-- 2 -->
+        <div class="card hidden" data-step-panel="2">
+          <h2>Meta credentials</h2><p>From Meta Business → WhatsApp Manager. The token is encrypted at rest and never shown again.</p>
+          <div class="grid2 mt2">
+            <div class="field"><label class="lbl">Phone Number ID</label><input class="input mono" value="104829371650284"></div>
+            <div class="field"><label class="lbl">WhatsApp Business Account (WABA) ID</label><input class="input mono" value="228193746501928"></div>
+          </div>
+          <div class="field"><label class="lbl">System User access token</label><input class="input mono" type="password" value="EAAGm0PX4ZCpsBA…"><div class="hint">Must be able to manage <b>this</b> WABA. Different numbers may use different WABAs or Meta apps.</div></div>
+          <div class="grid2">
+            <div class="field"><label class="lbl">Verify token</label><input class="input mono" value="wacrm-verify-7f3a"><div class="hint">Must match the token typed into the Meta webhook settings.</div></div>
+            <div class="field"><label class="lbl">Two-step PIN</label><input class="input mono" type="password" value="123456"><div class="hint">6 digits. Required to register production numbers.</div></div>
+          </div>
+          <div class="field"><label class="lbl">Webhook callback URL <span class="dim">(same for every number)</span></label><div class="copybox"><input class="input" readonly value="https://crm.example.com/api/whatsapp/webhook"><button class="btn" data-copy>Copy</button></div></div>
+          <div class="note" data-n="1">One phone number can belong to only one workspace. Saving fails with a clear message if the Phone Number ID is already connected elsewhere.</div>
+          <div class="row mt2" style="justify-content:flex-end"><button class="btn" data-step-prev>← Back</button><button class="btn primary" data-step-next>Verify &amp; register →</button></div>
+        </div>
+
+        <!-- 3 -->
+        <div class="card hidden" data-step-panel="3">
+          <h2>Verify &amp; register</h2><p>We check the credentials with Meta, register the number and subscribe the WABA to the app.</p>
+          <div class="col mt2">
+            <div class="banner ok"><b>✓</b> Phone metadata fetched — <b>+94 81 222 3344</b> · verified name "Lanka Traders Kandy"</div>
+            <div class="banner ok"><b>✓</b> Number registered with the two-step PIN</div>
+            <div class="banner ok"><b>✓</b> WABA subscribed to the Meta app (webhook ready)</div>
+          </div>
+          <h4 class="mt2">Example: if a check fails</h4>
+          <div class="col mt">
+            <div class="banner ok"><b>✓</b> Phone metadata fetched</div>
+            <div class="banner bad"><b>✕</b> <div><b>Registration failed</b> — the two-step PIN doesn't match this number.<div class="small">Re-enter the PIN you set in WhatsApp Manager, or reset it there. <a href="#" style="text-decoration:underline">Retry</a> · <a href="#" data-step-go="2" style="text-decoration:underline">Edit credentials</a></div></div></div>
+            <div class="banner warn"><b>–</b> Webhook subscription skipped until registration succeeds</div>
+          </div>
+          <div class="row mt2" style="justify-content:flex-end"><button class="btn" data-step-prev>← Back</button><button class="btn primary" data-step-next>Continue →</button></div>
+        </div>
+
+        <!-- 4 -->
+        <div class="card hidden" data-step-panel="4">
+          <h2>Who can access Kandy Branch?</h2><p>Owners and Admins always have access. Choose a role for everyone else — you can change this later in Number settings → Access.</p>
+          <div class="card flat mt2">
+            <table class="tbl matrix">
+              <thead><tr><th>Member</th><th>No access</th><th>Viewer</th><th>Agent</th><th>Manager</th></tr></thead>
+              <tbody>
+                <tr><td><div class="row"><span class="avatar sm">NP</span><div>Nimal Perera <span class="chip owner">Owner</span></div></div></td><td colspan="4" class="dim">All numbers — locked</td></tr>
+                <tr><td><div class="row"><span class="avatar sm">AF</span><div>Ayesha Fernando <span class="chip admin">Admin</span></div></div></td><td colspan="4" class="dim">All numbers — locked</td></tr>
+                <tr><td><div class="row"><span class="avatar sm">KS</span>Kasun Silva</div></td><td><input type="radio" name="r1" checked></td><td><input type="radio" name="r1"></td><td><input type="radio" name="r1"></td><td><input type="radio" name="r1"></td></tr>
+                <tr><td><div class="row"><span class="avatar sm">DJ</span>Dilani Jayasinghe</div></td><td><input type="radio" name="r2"></td><td><input type="radio" name="r2" checked></td><td><input type="radio" name="r2"></td><td><input type="radio" name="r2"></td></tr>
+                <tr><td><div class="row"><span class="avatar sm">RB</span>Ruwan Bandara</div></td><td><input type="radio" name="r3" checked></td><td><input type="radio" name="r3"></td><td><input type="radio" name="r3"></td><td><input type="radio" name="r3"></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="row mt2" style="justify-content:flex-end"><button class="btn" data-step-prev>← Back</button><button class="btn primary" data-step-next>Finish ✓</button></div>
+        </div>
+
+        <!-- done -->
+        <div class="card hidden" data-step-panel="5">
+          <div class="empty"><div class="big">🎉</div><h2>Kandy Branch is connected</h2>
+            <div class="row mt" style="justify-content:center"><span class="badge kandy"><span class="nbdot c-kandy"></span>Kandy Branch · +94 81 222 3344</span></div>
+            <p class="mt">2 people can access it. Next, set business hours, routing and a welcome message.</p>
+            <div class="row mt2" style="justify-content:center"><a class="btn primary" href="05-number-settings.html">Open number settings</a><a class="btn" href="03-numbers-list.html">Back to numbers</a><button class="btn ghost" data-step-go="1">Add another</button></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="assets/wireframe.js"></script>
+</body>
+</html>

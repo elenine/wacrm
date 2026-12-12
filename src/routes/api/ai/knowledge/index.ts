@@ -1,11 +1,20 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { createFileRoute } from "@tanstack/react-router";
 import { aiKnowledgeDocuments } from "@/db/schema";
 import {
+  ForbiddenError,
   getCurrentAccount,
-  requireRole,
   toErrorResponse,
 } from "@/lib/auth/account";
+import {
+  allowedConfigIds,
+  loadNumberAccess,
+  readRequestedScope,
+  requireNumberRole,
+  resolveScope,
+} from "@/lib/auth/number-access";
+import { hasMinRole } from "@/lib/auth/roles";
+import { isUuid } from "@/lib/api/v1/pagination";
 import {
   checkRateLimit,
   rateLimitResponse,
@@ -23,21 +32,56 @@ export const Route = createFileRoute("/api/ai/knowledge/")({
     handlers: {
       GET: async ({ request }) => {
         try {
-          const { db, accountId } = await getCurrentAccount(request);
+          const ctx = await getCurrentAccount(request);
+          const { db, accountId } = ctx;
+          const access = await loadNumberAccess(ctx);
+          const managedIds = allowedConfigIds(access, "manager");
+          const requested = readRequestedScope(request);
+
+          let scopeCond;
+          if (requested) {
+            resolveScope(access, requested);
+            scopeCond =
+              access.isAdmin || managedIds.includes(requested)
+                ? or(
+                    isNull(aiKnowledgeDocuments.whatsappConfigId),
+                    eq(aiKnowledgeDocuments.whatsappConfigId, requested),
+                  )
+                : isNull(aiKnowledgeDocuments.whatsappConfigId);
+          } else if (!access.isAdmin) {
+            scopeCond =
+              managedIds.length > 0
+                ? or(
+                    isNull(aiKnowledgeDocuments.whatsappConfigId),
+                    inArray(aiKnowledgeDocuments.whatsappConfigId, managedIds),
+                  )
+                : isNull(aiKnowledgeDocuments.whatsappConfigId);
+          }
+
+          const whereCond = scopeCond
+            ? and(eq(aiKnowledgeDocuments.accountId, accountId), scopeCond)
+            : eq(aiKnowledgeDocuments.accountId, accountId);
+
           const rows = await db
             .select({
               id: aiKnowledgeDocuments.id,
               title: aiKnowledgeDocuments.title,
+              whatsappConfigId: aiKnowledgeDocuments.whatsappConfigId,
               updatedAt: aiKnowledgeDocuments.updatedAt,
             })
             .from(aiKnowledgeDocuments)
-            .where(eq(aiKnowledgeDocuments.accountId, accountId))
+            .where(whereCond)
             .orderBy(desc(aiKnowledgeDocuments.updatedAt));
 
           return Response.json({
             documents: rows.map((r) => ({
               id: r.id,
               title: r.title,
+              whatsapp_config_id: r.whatsappConfigId ?? null,
+              can_edit:
+                access.isAdmin ||
+                (r.whatsappConfigId !== null &&
+                  managedIds.includes(r.whatsappConfigId)),
               updated_at: r.updatedAt.toISOString(),
             })),
           });
@@ -48,17 +92,40 @@ export const Route = createFileRoute("/api/ai/knowledge/")({
 
       POST: async ({ request }) => {
         try {
-          const { db, accountId, userId } = await requireRole(request, "admin");
+          const ctx = await getCurrentAccount(request);
+          const { db, accountId, userId } = ctx;
+
+          const body = (await request.json().catch(() => null)) as Record<
+            string,
+            unknown
+          > | null;
+
+          const rawConfigId = body?.whatsapp_config_id;
+          let targetConfigId: string | null = null;
+          if (
+            rawConfigId === undefined ||
+            rawConfigId === null ||
+            rawConfigId === ""
+          ) {
+            if (!hasMinRole(ctx.role, "admin")) {
+              throw new ForbiddenError();
+            }
+          } else if (typeof rawConfigId === "string" && isUuid(rawConfigId)) {
+            await requireNumberRole(ctx, rawConfigId, "manager");
+            targetConfigId = rawConfigId;
+          } else {
+            return Response.json(
+              { error: t("common.invalidId") },
+              { status: 400 },
+            );
+          }
+
           const limit = checkRateLimit(
             `ai-kb:${userId}`,
             RATE_LIMITS.adminAction,
           );
           if (!limit.success) return rateLimitResponse(limit);
 
-          const body = (await request.json().catch(() => null)) as Record<
-            string,
-            unknown
-          > | null;
           const title =
             typeof body?.title === "string" ? body.title.trim() : "";
           const content =
@@ -75,6 +142,7 @@ export const Route = createFileRoute("/api/ai/knowledge/")({
             .values({
               accountId,
               createdBy: userId,
+              whatsappConfigId: targetConfigId,
               title,
               content,
             })
@@ -99,6 +167,7 @@ export const Route = createFileRoute("/api/ai/knowledge/")({
               { embeddingsApiKey },
               doc.id,
               content,
+              targetConfigId,
             );
           } catch (err) {
             const message =

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>07 Add user</title>
+<link rel="stylesheet" href="assets/wireframe.css">
+</head>
+<body data-title="07 · Add user (invite link or create directly)" data-viewas="none">
+<div id="wfbar"></div>
+<div class="shell">
+  <aside data-sidebar data-active="settings"></aside>
+  <div class="main">
+    <div class="topbar"><h2>Settings · Team members</h2></div>
+    <div class="content"><div class="card flat"><table class="tbl"><thead><tr><th>Member</th><th>Role</th><th>Number access</th></tr></thead><tbody><tr><td>Nimal Perera</td><td><span class="chip owner">Owner</span></td><td>All numbers</td></tr><tr><td>Kasun Silva</td><td>Member</td><td>Sales · Agent</td></tr></tbody></table></div>
+      <p class="dim mt">Background: Team members (06). The modal below is open by default — press Esc or ✕ to close it, "＋ Add user" to reopen.</p>
+      <button class="btn primary mt" data-toggle="adduser">＋ Add user</button></div>
+  </div>
+</div>
+
+<div class="overlay" id="adduser">
+  <div class="modal" style="width:680px">
+    <div class="mh2"><h3>Add user</h3><button class="btn ghost sm" data-close="adduser">✕</button></div>
+    <div class="mb2">
+      <div class="tabs" data-tabs="au">
+        <button class="on" data-tab="au-link">🔗 Invite link</button>
+        <button data-tab="au-direct">👤 Create directly</button>
+      </div>
+
+      <div class="panel on" data-group="au" id="au-link">
+        <div class="grid2">
+          <div class="field"><label class="lbl">Label <span class="dim">(optional)</span></label><input class="input" value="Front desk"></div>
+          <div class="field"><label class="lbl">Expires in</label><select class="select"><option>7 days</option><option>3 days</option><option>30 days</option></select></div>
+        </div>
+        <div class="banner info"><span>ℹ</span><span>The person opens the link, sets their own name, email and password. The access below is applied when they join.</span></div>
+        <div class="field mt"><label class="lbl">Generated link <span class="dim">(shown once)</span></label><div class="copybox"><input class="input" readonly value="https://crm.example.com/join/k3Jx9…Qe7"><button class="btn" data-copy>Copy</button></div></div>
+      </div>
+
+      <div class="panel" data-group="au" id="au-direct">
+        <div class="grid2">
+          <div class="field"><label class="lbl">Full name</label><input class="input" placeholder="e.g. Kasun Silva"></div>
+          <div class="field"><label class="lbl">Email</label><input class="input" placeholder="name@company.lk"></div>
+        </div>
+        <div class="field"><label class="lbl">Temporary password</label>
+          <div class="copybox"><input class="input" value="Tq7-mR2x-Lp9v"><button class="btn" data-copy>Copy</button><button class="btn">Generate</button></div>
+          <div class="hint">Share it securely. It is stored hashed and shown only now.</div></div>
+        <label class="row field"><input type="checkbox" checked><span>Require password change on first login</span></label>
+      </div>
+
+      <h4 class="mt2">Access</h4>
+      <div class="field mt"><label class="lbl">Workspace role</label>
+        <div class="seg" id="roleseg"><span data-role="admin">Admin — all numbers, manages the workspace</span><span class="on" data-role="member">Member — choose numbers</span></div></div>
+
+      <div id="matrixwrap">
+        <div class="card flat">
+          <table class="tbl matrix">
+            <thead><tr><th>WhatsApp number</th><th>None</th><th>Viewer</th><th>Agent</th><th>Manager</th></tr></thead>
+            <tbody>
+              <tr><td><span class="badge sales"><span class="nbdot c-sales"></span>Sales · +94 77 123 4567</span></td><td><input type="radio" name="n1"></td><td><input type="radio" name="n1"></td><td><input type="radio" name="n1" checked></td><td><input type="radio" name="n1"></td></tr>
+              <tr><td><span class="badge support"><span class="nbdot c-support"></span>Support · +94 71 555 0101</span></td><td><input type="radio" name="n2" checked></td><td><input type="radio" name="n2"></td><td><input type="radio" name="n2"></td><td><input type="radio" name="n2"></td></tr>
+              <tr><td><span class="badge kandy"><span class="nbdot c-kandy"></span>Kandy Branch · +94 81 222 3344</span></td><td><input type="radio" name="n3" checked></td><td><input type="radio" name="n3"></td><td><input type="radio" name="n3"></td><td><input type="radio" name="n3"></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="banner warn mt"><b>!</b> A Member must have access to at least one number. The Create button stays disabled until one is chosen.</div>
+      </div>
+      <div class="banner ok mt hidden" id="adminnote"><b>✓</b> Admins can open every number (current and future) and manage users and numbers.</div>
+
+      <div class="note mt" data-n="1">Who can add users? Owner and Admin. A number Manager can only add <i>existing</i> members to their own number (screen 05 → Access); they can't create accounts.</div>
+    </div>
+    <div class="mf"><button class="btn" data-close="adduser">Cancel</button><button class="btn primary">Generate link</button></div>
+  </div>
+</div>
+<script src="assets/wireframe.js"></script>
+<script>
+  document.getElementById('roleseg').addEventListener('click', function (e) {
+    var s = e.target.closest('[data-role]'); if (!s) return;
+    var admin = s.dataset.role === 'admin';
+    document.getElementById('matrixwrap').classList.toggle('hidden', admin);
+    document.getElementById('adminnote').classList.toggle('hidden', !admin);
+  });
+  // primary button label follows the selected tab
+  document.querySelector('[data-tabs="au"]').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-tab]'); if (!b) return;
+    document.querySelector('#adduser .mf .primary').textContent = b.dataset.tab === 'au-direct' ? 'Create user' : 'Generate link';
+  });
+</script>
+</body>
+</html>

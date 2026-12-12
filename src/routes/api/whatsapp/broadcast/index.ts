@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { requireRole, toErrorResponse } from '@/lib/auth/account';
+import { requireNumberRole } from '@/lib/auth/number-access';
 import { getT } from '@/lib/i18n/translate';
 import {
   checkRateLimit,
@@ -115,6 +116,9 @@ export const Route = createFileRoute('/api/whatsapp/broadcast/')({
               { status: 400 },
             );
           }
+
+          // Sending needs "agent" on the number the broadcast goes out from.
+          await requireNumberRole(ctx, config.id ?? null, 'agent');
 
           const accessToken = decrypt(config.access_token);
 

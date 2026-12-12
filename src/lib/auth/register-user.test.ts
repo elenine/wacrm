@@ -30,11 +30,13 @@ function createFakeDrizzleDb(options?: {
     ownerUserId: string;
     createdAt: Date;
   }>;
+  whatsappConfigs?: Array<{ id: string }>;
   revokedSessions?: Array<{ id: string }>;
 }) {
   const insertedUsers: Array<Record<string, unknown>> = [];
   const insertedAccounts: Array<Record<string, unknown>> = [];
   const insertedProfiles: Array<Record<string, unknown>> = [];
+  const insertedNumberMembers: Array<Record<string, unknown>> = [];
   const updatedUsers: Array<Record<string, unknown>> = [];
   const updatedSessions: Array<Record<string, unknown>> = [];
 
@@ -56,6 +58,9 @@ function createFakeDrizzleDb(options?: {
                   : []
                 : [{ id: VALID_ACCOUNT_ID, name: "Org Account" }];
             }
+            if (name === "whatsapp_config") {
+              return options?.whatsappConfigs ?? [];
+            }
             return [];
           },
         }),
@@ -66,19 +71,26 @@ function createFakeDrizzleDb(options?: {
   const insert = (table: unknown) => {
     const name = tableName(table);
     return {
-      values: (values: Record<string, unknown>) => {
-        if (name === "users") insertedUsers.push(values);
-        else if (name === "accounts") insertedAccounts.push(values);
-        else if (name === "profiles") insertedProfiles.push(values);
+      values: (
+        values: Record<string, unknown> | Array<Record<string, unknown>>,
+      ) => {
+        const list = Array.isArray(values) ? values : [values];
+        if (name === "users") insertedUsers.push(...list);
+        else if (name === "accounts") insertedAccounts.push(...list);
+        else if (name === "profiles") insertedProfiles.push(...list);
+        else if (name === "whatsapp_number_members")
+          insertedNumberMembers.push(...list);
 
+        const first = list[0] ?? {};
         const result = {
+          onConflictDoNothing: async () => [],
           returning: async () => {
             if (name === "users") return [{ id: CREATED_USER_ID }];
             if (name === "accounts") {
               return [
                 {
                   id: PERSONAL_ACCOUNT_ID,
-                  name: String(values.name ?? "Org"),
+                  name: String(first.name ?? "Org"),
                 },
               ];
             }
@@ -119,6 +131,7 @@ function createFakeDrizzleDb(options?: {
     insertedUsers,
     insertedAccounts,
     insertedProfiles,
+    insertedNumberMembers,
     updatedUsers,
     updatedSessions,
   };
@@ -317,6 +330,7 @@ describe("registerUser", () => {
   it("assigns a user directly to an existing account without creating a personal account", async () => {
     const fake = createFakeDrizzleDb({
       targetAccount: { id: VALID_ACCOUNT_ID, name: "Acme Org" },
+      whatsappConfigs: [{ id: "num-1" }, { id: "num-2" }],
     });
 
     const res = await registerUser(fake.db, {
@@ -328,6 +342,7 @@ describe("registerUser", () => {
     });
 
     expect(fake.insertedAccounts).toEqual([]);
+    expect(fake.insertedNumberMembers).toEqual([]);
     expect(fake.insertedProfiles).toEqual([
       {
         userId: CREATED_USER_ID,
@@ -345,6 +360,37 @@ describe("registerUser", () => {
       accountName: "Acme Org",
       role: "admin",
     });
+  });
+
+  it("grants per-number access rows across all account numbers when joining as agent or viewer", async () => {
+    const fake = createFakeDrizzleDb({
+      targetAccount: { id: VALID_ACCOUNT_ID, name: "Acme Org" },
+      whatsappConfigs: [{ id: "num-1" }, { id: "num-2" }],
+    });
+
+    const res = await registerUser(fake.db, {
+      fullName: "Sam Agent",
+      email: "sam@org.com",
+      password: "password123",
+      accountId: VALID_ACCOUNT_ID,
+      role: "viewer",
+    });
+
+    expect(fake.insertedNumberMembers).toEqual([
+      {
+        accountId: VALID_ACCOUNT_ID,
+        whatsappConfigId: "num-1",
+        userId: CREATED_USER_ID,
+        role: "viewer",
+      },
+      {
+        accountId: VALID_ACCOUNT_ID,
+        whatsappConfigId: "num-2",
+        userId: CREATED_USER_ID,
+        role: "viewer",
+      },
+    ]);
+    expect(res.role).toBe("viewer");
   });
 
   it("aborts before inserting a user if the email already exists", async () => {

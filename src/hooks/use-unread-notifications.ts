@@ -2,13 +2,15 @@
 
 import { useEffect, useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
+import { useNumberScope } from "@/hooks/use-number-scope";
 import { useRealtimeContext } from "@/hooks/use-realtime-provider";
 import { apiFetch } from "@/lib/api-client";
 import { unreadCountChange } from "@/lib/notifications/unread-count";
 import type { Notification } from "@/types";
 
 export function useUnreadNotifications(): number {
-  const { accountId } = useAuth();
+  const { accountId, isWorkspaceAdmin } = useAuth();
+  const { scope, appendScope } = useNumberScope();
   const { subscribe } = useRealtimeContext();
   const [count, setCount] = useState(0);
 
@@ -19,7 +21,7 @@ export function useUnreadNotifications(): number {
     const loadCount = async () => {
       try {
         const res = await apiFetch<{ count?: number }>(
-          "/api/notifications?countOnly=1",
+          appendScope("/api/notifications?countOnly=1"),
         );
         if (!cancelled) {
           setCount(res.count ?? 0);
@@ -43,7 +45,11 @@ export function useUnreadNotifications(): number {
       if (change.kind === "refetch") {
         void loadCount();
       } else if (change.delta !== 0) {
-        setCount((n) => Math.max(0, n + change.delta));
+        if (scope !== "all" || !isWorkspaceAdmin) {
+          void loadCount();
+        } else {
+          setCount((n) => Math.max(0, n + change.delta));
+        }
       }
     });
 
@@ -51,7 +57,7 @@ export function useUnreadNotifications(): number {
       cancelled = true;
       unsub();
     };
-  }, [accountId, subscribe]);
+  }, [accountId, scope, appendScope, isWorkspaceAdmin, subscribe]);
 
   return accountId ? count : 0;
 }

@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { getCurrentAccount, toErrorResponse } from '@/lib/auth/account';
+import { loadNumberAccess } from '@/lib/auth/number-access';
 import {
   checkRateLimit,
   rateLimitResponse,
@@ -40,7 +41,14 @@ export const Route = createFileRoute('/api/whatsapp/health')({
           if (!limit.success) return rateLimitResponse(limit);
 
           const requestedId = new URL(request.url).searchParams.get('id');
-          const { configs } = await listWhatsAppConfigs(ctx.db, ctx.accountId);
+          const { configs: allConfigs } = await listWhatsAppConfigs(
+            ctx.db,
+            ctx.accountId,
+          );
+          const access = await loadNumberAccess(ctx);
+          const configs = allConfigs.filter(
+            (c) => c.id && access.roles.has(c.id),
+          );
 
           const totalCount = configs.length;
           const connectedCount = configs.filter(

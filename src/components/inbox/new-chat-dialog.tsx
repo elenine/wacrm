@@ -47,6 +47,7 @@ interface NewChatDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   whatsappAccounts: WhatsAppAccountSummary[];
+  initialConfigId?: string | null;
   conversations: Conversation[];
   onSelectExistingConversation: (conv: Conversation) => void;
   onConversationCreated: (conversationId: string) => Promise<void> | void;
@@ -56,6 +57,7 @@ export function NewChatDialog({
   open,
   onOpenChange,
   whatsappAccounts,
+  initialConfigId = null,
   conversations,
   onSelectExistingConversation,
   onConversationCreated,
@@ -79,10 +81,14 @@ export function NewChatDialog({
 
   const defaultConfigId = useMemo(
     () =>
+      (initialConfigId &&
+      whatsappAccounts.some((a) => a.id === initialConfigId)
+        ? initialConfigId
+        : undefined) ??
       whatsappAccounts.find((a) => a.status === "connected")?.id ??
       whatsappAccounts[0]?.id ??
       "",
-    [whatsappAccounts],
+    [whatsappAccounts, initialConfigId],
   );
 
   const effectiveConfigId =

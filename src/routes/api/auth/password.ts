@@ -55,7 +55,7 @@ export const Route = createFileRoute("/api/auth/password")({
           const newHash = await hashPassword(newPassword);
           await ctx.db
             .update(users)
-            .set({ passwordHash: newHash })
+            .set({ passwordHash: newHash, mustChangePassword: false })
             .where(eq(users.id, ctx.userId));
 
           await revokeAllUserSessions(ctx.db, ctx.userId, ctx.sessionId);

@@ -14,6 +14,7 @@ import {
 import { accounts } from "./accounts";
 import { users } from "./auth";
 import { conversations } from "./crm";
+import { whatsappConfig } from "./whatsapp";
 
 const tsvector = customType<{ data: string }>({
   dataType() {
@@ -79,6 +80,10 @@ export const aiKnowledgeDocuments = pgTable(
     createdBy: uuid("created_by").references(() => users.id, {
       onDelete: "set null",
     }),
+    whatsappConfigId: uuid("whatsapp_config_id").references(
+      () => whatsappConfig.id,
+      { onDelete: "cascade" },
+    ),
     title: text("title").notNull(),
     content: text("content").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
@@ -103,6 +108,10 @@ export const aiKnowledgeChunks = pgTable(
     accountId: uuid("account_id")
       .notNull()
       .references(() => accounts.id, { onDelete: "cascade" }),
+    whatsappConfigId: uuid("whatsapp_config_id").references(
+      () => whatsappConfig.id,
+      { onDelete: "cascade" },
+    ),
     chunkIndex: integer("chunk_index").notNull().default(0),
     content: text("content").notNull(),
     fts: tsvector("fts").generatedAlwaysAs(
@@ -157,5 +166,40 @@ export const aiUsageLog = pgTable(
       table.accountId,
       desc(table.createdAt),
     ),
+  ],
+);
+
+export const aiNumberAgents = pgTable(
+  "ai_number_agents",
+  {
+    whatsappConfigId: uuid("whatsapp_config_id")
+      .primaryKey()
+      .references(() => whatsappConfig.id, { onDelete: "cascade" }),
+    accountId: uuid("account_id")
+      .notNull()
+      .references(() => accounts.id, { onDelete: "cascade" }),
+    enabled: boolean("enabled").notNull().default(true),
+    inheritPrompt: boolean("inherit_prompt").notNull().default(true),
+    systemPrompt: text("system_prompt"),
+    autoReplyEnabled: boolean("auto_reply_enabled").notNull().default(false),
+    autoReplyMaxPerConversation: integer("auto_reply_max_per_conversation")
+      .notNull()
+      .default(3),
+    handoffAgentId: uuid("handoff_agent_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    check(
+      "ai_number_agents_auto_reply_max_check",
+      sql`${table.autoReplyMaxPerConversation} BETWEEN 1 AND 20`,
+    ),
+    index("ai_number_agents_account_id_idx").on(table.accountId),
   ],
 );

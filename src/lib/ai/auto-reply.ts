@@ -13,9 +13,11 @@ import {
 } from "@/lib/flows/meta-send";
 import { sendTypingIndicator } from "@/lib/whatsapp/meta-api";
 import { checkRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
+import { runsOnNumber } from "@/lib/numbers/runs-on";
 import { publishRealtimeEvent } from "@/lib/realtime/publish";
 import { runInBackground } from "@/lib/runtime-context";
 import { loadAiConfig } from "./config";
+import { loadNumberAgent, mergeNumberAgent } from "./number-agent";
 import { buildConversationContext } from "./context";
 import { retrieveKnowledge } from "./knowledge";
 import { generateReply } from "./generate";
@@ -60,26 +62,8 @@ export async function dispatchInboundToAiReply(
   try {
     const db = getDb();
 
-    const config = await loadAiConfig(db, accountId);
-    if (!config || !config.autoReplyEnabled) return false;
-
-    // Deterministic, user-configured responders win over the LLM — the
-    // caller already excludes messages a Flow consumed.
-    const autoResponders = await db
-      .select({ id: automations.id })
-      .from(automations)
-      .where(
-        and(
-          eq(automations.accountId, accountId),
-          eq(automations.isActive, true),
-          inArray(automations.triggerType, [
-            "new_message_received",
-            "keyword_match",
-          ]),
-        ),
-      )
-      .limit(1);
-    if (autoResponders.length > 0) return false;
+    const baseConfig = await loadAiConfig(db, accountId);
+    if (!baseConfig) return false;
 
     const [conv] = await db
       .select({
@@ -100,7 +84,46 @@ export async function dispatchInboundToAiReply(
     if (!conv) return false;
     if (conv.assignedAgentId) return false; // a human owns this thread
     if (conv.aiAutoreplyDisabled) return false; // handed off / turned off here
+
+    const numberAgent = await loadNumberAgent(db, conv.whatsappConfigId);
+    const config = mergeNumberAgent(baseConfig, numberAgent);
+    if (!config || !config.autoReplyEnabled) return false;
+
     if (conv.aiReplyCount >= config.autoReplyMaxPerConversation) return false;
+
+    // Deterministic, user-configured responders win over the LLM — the
+    // caller already excludes messages a Flow consumed.
+    const autoResponders = await db
+      .select({
+        id: automations.id,
+        appliesToAllNumbers: automations.appliesToAllNumbers,
+        whatsappConfigIds: automations.whatsappConfigIds,
+      })
+      .from(automations)
+      .where(
+        and(
+          eq(automations.accountId, accountId),
+          eq(automations.isActive, true),
+          inArray(automations.triggerType, [
+            "new_message_received",
+            "keyword_match",
+          ]),
+        ),
+      )
+      .limit(100);
+    if (
+      autoResponders.some((a) =>
+        runsOnNumber(
+          {
+            applies_to_all_numbers: a.appliesToAllNumbers,
+            whatsapp_config_ids: a.whatsappConfigIds,
+          },
+          conv.whatsappConfigId,
+        ),
+      )
+    ) {
+      return false;
+    }
 
     const chatMessages = await buildConversationContext(db, conversationId);
     if (chatMessages.length === 0) return false;
@@ -131,6 +154,8 @@ export async function dispatchInboundToAiReply(
       accountId,
       config,
       latestUserMessage(chatMessages),
+      5,
+      conv.whatsappConfigId,
     );
 
     const preferredLanguage = await readPreferredLanguage(

@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { useFormatter, useTranslations } from "use-intl"
 
 import type { PhoneHealth } from '@/lib/whatsapp/phone-health'
+import { useNumberScope } from '@/hooks/use-number-scope'
 import { cn } from '@/lib/utils'
 
 const DOT_CLASS = {
@@ -17,11 +18,16 @@ const DOT_CLASS = {
 export function WhatsAppHealthChip() {
   const t = useTranslations('Dashboard.overview.health')
   const format = useFormatter()
+  const { selectedNumber } = useNumberScope()
+  const selectedNumberId = selectedNumber?.id
   const [health, setHealth] = useState<PhoneHealth | null>(null)
 
   useEffect(() => {
     let cancelled = false
-    fetch('/api/whatsapp/health')
+    const url = selectedNumberId
+      ? `/api/whatsapp/health?id=${encodeURIComponent(selectedNumberId)}`
+      : '/api/whatsapp/health'
+    fetch(url)
       .then((res) => (res.ok ? (res.json() as Promise<PhoneHealth>) : null))
       .then((body) => {
         if (!cancelled && body) setHealth(body)
@@ -30,7 +36,7 @@ export function WhatsAppHealthChip() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [selectedNumberId])
 
   if (!health) return null
 

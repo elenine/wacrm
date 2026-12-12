@@ -1,4 +1,4 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { createFileRoute } from '@tanstack/react-router';
 import { getDb, type Db } from '@/db';
 import {
@@ -6,13 +6,17 @@ import {
   conversations,
   messageReactions,
   messages,
+  profiles,
   whatsappConfig,
+  whatsappNumberSettings,
 } from '@/db/schema';
 import {
   serializeConversation,
   serializeMessage,
   serializeReaction,
 } from '@/db/serializers';
+import { assignConversation } from '@/db/services/conversations';
+import { listGrantsForNumber } from '@/db/services/number-access';
 import {
   bumpConversationOnInbound,
   claimFirstInboundMessage,
@@ -25,11 +29,19 @@ import {
 import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe';
 import { reopenClosedConversation } from '@/lib/conversations/reopen';
 import { dispatchInboundToFlows } from '@/lib/flows/engine';
+import { engineSendText } from '@/lib/flows/meta-send';
 import {
   applyLanguageChoice,
   maybeSendLanguagePicker,
 } from '@/lib/language/picker';
 import { parseLanguageReplyId } from '@/lib/language/preferred-language';
+import { pickLeastBusy, pickRoundRobin } from '@/lib/numbers/auto-assign';
+import { isOpenAt } from '@/lib/numbers/business-hours';
+import {
+  DEFAULT_NUMBER_SETTINGS,
+  loadNumberSettings,
+  type NumberSettings,
+} from '@/lib/numbers/settings';
 import { publishRealtimeEvent } from '@/lib/realtime/publish';
 import { runInBackground } from '@/lib/runtime-context';
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver';
@@ -760,7 +772,7 @@ async function processMessage(
     console.error('Error updating conversation:', convError);
   }
 
-  await reopenClosedConversation(db, {
+  const wasReopened = await reopenClosedConversation(db, {
     id: conversation.id,
     status: conversation.status,
   });
@@ -791,6 +803,69 @@ async function processMessage(
 
   await flagBroadcastReplyIfAny(db, accountId, contactRecord.id);
 
+  let numberSettings = DEFAULT_NUMBER_SETTINGS;
+  try {
+    if (whatsappConfigId) {
+      numberSettings = await loadNumberSettings(db, whatsappConfigId);
+    }
+  } catch (err) {
+    console.error('[webhook] loadNumberSettings failed:', err);
+  }
+
+  if (
+    whatsappConfigId &&
+    numberSettings.autoAssignMode !== 'off' &&
+    !conversation.assignedAgentId &&
+    (convResult.created || wasReopened)
+  ) {
+    await runInboundAutoAssign(db, {
+      accountId,
+      whatsappConfigId,
+      conversationId: conversation.id,
+      settings: numberSettings,
+    });
+  }
+
+  if (
+    numberSettings.businessHoursEnabled &&
+    numberSettings.awayMessageEnabled &&
+    numberSettings.awayMessageText &&
+    !isOpenAt(numberSettings, receivedAtDate)
+  ) {
+    await maybeSendAwayMessage(db, {
+      accountId,
+      configOwnerUserId,
+      conversationId: conversation.id,
+      contactId: contactRecord.id,
+      awayMessageSentAt: conversation.awayMessageSentAt,
+      text: numberSettings.awayMessageText,
+    });
+  }
+
+  if (
+    isFirstInboundMessage &&
+    numberSettings.welcomeMode === 'message' &&
+    numberSettings.welcomeMessageText
+  ) {
+    try {
+      await engineSendText({
+        accountId,
+        userId: configOwnerUserId,
+        conversationId: conversation.id,
+        contactId: contactRecord.id,
+        text: numberSettings.welcomeMessageText,
+        db,
+      });
+    } catch (err) {
+      console.error('[webhook] welcome message failed:', err);
+    }
+  }
+
+  const welcomeFlowId =
+    isFirstInboundMessage && numberSettings.welcomeMode === 'flow'
+      ? numberSettings.welcomeFlowId
+      : null;
+
   const languageChoice = parseLanguageReplyId(interactiveReplyId);
   const flowResult = languageChoice
     ? { consumed: false }
@@ -799,6 +874,8 @@ async function processMessage(
         userId: configOwnerUserId,
         contactId: contactRecord.id,
         conversationId: conversation.id,
+        whatsappConfigId,
+        welcomeFlowId,
         message: interactiveReplyId
           ? {
               kind: 'interactive_reply',
@@ -883,6 +960,7 @@ async function processMessage(
       accountId,
       triggerType,
       contactId: contactRecord.id,
+      whatsappConfigId,
       context: {
         message_text: inboundText,
         conversation_id: conversation.id,
@@ -1325,5 +1403,131 @@ async function findOrCreateConversation(
     }
     console.error('Error creating conversation:', createError);
     return null;
+  }
+}
+
+async function runInboundAutoAssign(
+  db: Db,
+  args: {
+    accountId: string;
+    whatsappConfigId: string;
+    conversationId: string;
+    settings: NumberSettings;
+  },
+): Promise<void> {
+  try {
+    const [grants, admins] = await Promise.all([
+      listGrantsForNumber(db, args.accountId, args.whatsappConfigId),
+      db
+        .select({ userId: profiles.userId })
+        .from(profiles)
+        .where(
+          and(
+            eq(profiles.accountId, args.accountId),
+            inArray(profiles.accountRole, ['owner', 'admin']),
+          ),
+        ),
+    ]);
+    const granteeIds = grants
+      .filter((g) => g.role === 'agent' || g.role === 'manager')
+      .map((g) => g.userId);
+    const adminIds = admins.map((a) => a.userId);
+    const allowedSet = new Set([...granteeIds, ...adminIds]);
+
+    const configured = args.settings.autoAssignEligibleUserIds;
+    const eligible =
+      configured.length > 0
+        ? configured.filter((id) => allowedSet.has(id))
+        : granteeIds.length > 0
+          ? [...granteeIds].sort()
+          : [...adminIds].sort();
+    if (eligible.length === 0) return;
+
+    let picked: string | null = null;
+    if (args.settings.autoAssignMode === 'round_robin') {
+      picked = pickRoundRobin(eligible, args.settings.autoAssignCursor);
+      if (picked) {
+        await db
+          .update(whatsappNumberSettings)
+          .set({ autoAssignCursor: picked, updatedAt: new Date() })
+          .where(
+            eq(whatsappNumberSettings.whatsappConfigId, args.whatsappConfigId),
+          );
+      }
+    } else if (args.settings.autoAssignMode === 'least_busy') {
+      const loadRows = await db
+        .select({
+          userId: conversations.assignedAgentId,
+          open: sql<number>`count(*)::int`,
+        })
+        .from(conversations)
+        .where(
+          and(
+            eq(conversations.accountId, args.accountId),
+            eq(conversations.whatsappConfigId, args.whatsappConfigId),
+            ne(conversations.status, 'closed'),
+            inArray(conversations.assignedAgentId, eligible),
+          ),
+        )
+        .groupBy(conversations.assignedAgentId);
+      const countMap = new Map(
+        loadRows
+          .filter((r): r is { userId: string; open: number } => Boolean(r.userId))
+          .map((r) => [r.userId, r.open]),
+      );
+      picked = pickLeastBusy(
+        eligible.map((userId) => ({ userId, open: countMap.get(userId) ?? 0 })),
+      );
+    }
+
+    if (picked) {
+      await assignConversation(db, {
+        accountId: args.accountId,
+        conversationId: args.conversationId,
+        assigneeUserId: picked,
+        actorUserId: null,
+      });
+    }
+  } catch (err) {
+    console.error('[webhook] auto-assign failed:', err);
+  }
+}
+
+const AWAY_THROTTLE_MS = 12 * 60 * 60 * 1000;
+
+async function maybeSendAwayMessage(
+  db: Db,
+  args: {
+    accountId: string;
+    configOwnerUserId: string;
+    conversationId: string;
+    contactId: string;
+    awayMessageSentAt: Date | null | undefined;
+    text: string;
+  },
+): Promise<void> {
+  try {
+    const lastAway = args.awayMessageSentAt?.getTime() ?? 0;
+    if (lastAway && Date.now() - lastAway < AWAY_THROTTLE_MS) return;
+
+    await engineSendText({
+      accountId: args.accountId,
+      userId: args.configOwnerUserId,
+      conversationId: args.conversationId,
+      contactId: args.contactId,
+      text: args.text,
+      db,
+    });
+    await db
+      .update(conversations)
+      .set({ awayMessageSentAt: new Date() })
+      .where(
+        and(
+          eq(conversations.id, args.conversationId),
+          eq(conversations.accountId, args.accountId),
+        ),
+      );
+  } catch (err) {
+    console.error('[webhook] away message failed:', err);
   }
 }

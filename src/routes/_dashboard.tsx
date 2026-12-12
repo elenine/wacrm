@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { Outlet, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useTranslations } from "use-intl";
 import { AuthProvider, useAuth } from "@/hooks/use-auth";
+import { NumberScopeProvider } from "@/hooks/use-number-scope";
 import { RealtimeProvider } from "@/hooks/use-realtime-provider";
+import { ForcePasswordDialog } from "@/components/auth/force-password-dialog";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
 import { AccountAccessAlert } from "@/components/layout/account-access-alert";
@@ -45,6 +47,7 @@ function DashboardShellInner({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex h-screen overflow-hidden bg-background">
+      <ForcePasswordDialog />
       <PresenceHeartbeat />
       <BrowserNotificationsListener />
       <Sidebar open={sidebarOpen} onClose={closeSidebar} />
@@ -63,9 +66,11 @@ function DashboardLayout() {
   return (
     <AuthProvider>
       <RealtimeProvider>
-        <DashboardShellInner>
-          <Outlet />
-        </DashboardShellInner>
+        <NumberScopeProvider>
+          <DashboardShellInner>
+            <Outlet />
+          </DashboardShellInner>
+        </NumberScopeProvider>
       </RealtimeProvider>
     </AuthProvider>
   );

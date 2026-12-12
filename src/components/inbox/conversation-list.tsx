@@ -11,12 +11,15 @@ import type {
   Tag,
   WhatsAppAccountSummary,
 } from "@/types";
-import { Search, ChevronDown, X, Phone, MessageSquarePlus } from "lucide-react";
+import { Search, ChevronDown, X, MessageSquarePlus } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import { useLocale, useTranslations } from "use-intl";
 import { getDateLocale } from "@/i18n/date-locale";
+import { hasMinClientNumberRole, useAuth, type AuthNumberSummary } from "@/hooks/use-auth";
 import { useCan } from "@/hooks/use-can";
-import { formatWhatsAppAccountLabel } from "@/lib/whatsapp/config-lookup";
+import { useNumberScope } from "@/hooks/use-number-scope";
+import { NumberBadge, type NumberBadgeSource } from "@/components/numbers/number-badge";
+import { numberColorClass } from "@/lib/numbers/colors";
 import { NewChatDialog } from "./new-chat-dialog";
 import { Input } from "@/components/ui/input";
 import {
@@ -64,6 +67,8 @@ export function ConversationList({
 }: ConversationListProps) {
   const t = useTranslations("Inbox.conversationList");
   const canSend = useCan("send-messages");
+  const { numberRole } = useAuth();
+  const { scope, selectedNumber, appendScope, numbers: scopedNumbers } = useNumberScope();
   
   const FILTER_OPTIONS: { label: string; value: InboxFilter }[] = useMemo(() => [
     { label: t("filterAll"), value: "all" },
@@ -91,7 +96,6 @@ export function ConversationList({
   const [tags, setTags] = useState<Tag[]>([]);
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
   const [selectedCompany, setSelectedCompany] = useState<string | null>(null);
-  const [selectedChannelId, setSelectedChannelId] = useState<string | null>(null);
   const [newChatOpen, setNewChatOpen] = useState(false);
 
   // Keep the latest callback in a ref so the fetch effect below can
@@ -113,11 +117,12 @@ export function ConversationList({
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
 
     (async () => {
       try {
         const data = await apiFetch<{ conversations?: Conversation[] }>(
-          "/api/conversations",
+          appendScope("/api/conversations"),
         );
         if (cancelled) return;
         onConversationsLoadedRef.current(data.conversations ?? []);
@@ -135,7 +140,7 @@ export function ConversationList({
     // `resyncToken` is included so the parent can force a refetch when
     // the realtime channel reconnects or the tab regains focus — catches
     // up on any events sent while the WS was disconnected or throttled.
-  }, [resyncToken]);
+  }, [resyncToken, scope, appendScope]);
 
   // Tag definitions for the filter picker — loaded once so labels/colours
   // stay stable regardless of which conversations happen to be loaded.
@@ -180,12 +185,14 @@ export function ConversationList({
     return m;
   }, [whatsappAccounts]);
 
+  const scopedNumbersById = useMemo(() => {
+    const m = new Map<string, AuthNumberSummary>();
+    for (const n of scopedNumbers) m.set(n.id, n);
+    return m;
+  }, [scopedNumbers]);
+
   const filtered = useMemo(() => {
     let result = applyInboxFilter(conversations, filter, now);
-
-    if (selectedChannelId !== null) {
-      result = result.filter((c) => c.whatsapp_config_id === selectedChannelId);
-    }
 
     // Contact-based filters (tags via OR logic, exact company match).
     if (selectedTagIds.length > 0 || selectedCompany !== null) {
@@ -208,7 +215,7 @@ export function ConversationList({
     }
 
     return result;
-  }, [conversations, filter, now, search, selectedTagIds, selectedCompany, selectedChannelId]);
+  }, [conversations, filter, now, search, selectedTagIds, selectedCompany]);
 
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>
@@ -219,14 +226,18 @@ export function ConversationList({
   const clearContactFilters = useCallback(() => {
     setSelectedTagIds([]);
     setSelectedCompany(null);
-    setSelectedChannelId(null);
   }, []);
 
   const hasContactFilters =
-    selectedTagIds.length > 0 ||
-    selectedCompany !== null ||
-    selectedChannelId !== null;
-  const hasConnectedChannel = whatsappAccounts.some(
+    selectedTagIds.length > 0 || selectedCompany !== null;
+  const writableAccounts = useMemo(
+    () =>
+      whatsappAccounts.filter((a) =>
+        hasMinClientNumberRole(numberRole(a.id), "agent"),
+      ),
+    [whatsappAccounts, numberRole],
+  );
+  const hasConnectedChannel = writableAccounts.some(
     (a) => a.status === "connected",
   );
 
@@ -302,59 +313,6 @@ export function ConversationList({
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
-
-          {whatsappAccounts.length > 1 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                className={cn(
-                  "inline-flex max-w-40 items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
-                  selectedChannelId
-                    ? "text-primary"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                <Phone className="h-3 w-3 shrink-0" />
-                <span className="truncate">
-                  {selectedChannelId && accountsById.get(selectedChannelId)
-                    ? formatWhatsAppAccountLabel(accountsById.get(selectedChannelId)!)
-                    : t("channel")}
-                </span>
-                <ChevronDown className="h-3 w-3 shrink-0" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="start"
-                className="max-h-64 w-56 border-border bg-popover"
-              >
-                <DropdownMenuItem
-                  onClick={() => setSelectedChannelId(null)}
-                  className={cn(
-                    "text-sm",
-                    selectedChannelId === null
-                      ? "text-primary"
-                      : "text-popover-foreground"
-                  )}
-                >
-                  {t("allChannels")}
-                </DropdownMenuItem>
-                {whatsappAccounts.map((acc) => (
-                  <DropdownMenuItem
-                    key={acc.id}
-                    onClick={() => setSelectedChannelId(acc.id)}
-                    className={cn(
-                      "text-sm",
-                      selectedChannelId === acc.id
-                        ? "text-primary"
-                        : "text-popover-foreground"
-                    )}
-                  >
-                    <span className="truncate">
-                      {formatWhatsAppAccountLabel(acc)}
-                    </span>
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
 
           {tags.length > 0 && (
             <DropdownMenu>
@@ -473,18 +431,6 @@ export function ConversationList({
                 <X className="h-3 w-3" />
               </button>
             )}
-            {selectedChannelId && accountsById.get(selectedChannelId) && (
-              <button
-                onClick={() => setSelectedChannelId(null)}
-                className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-foreground hover:bg-muted/70"
-              >
-                <Phone className="h-2.5 w-2.5 shrink-0" />
-                <span className="max-w-24 truncate">
-                  {formatWhatsAppAccountLabel(accountsById.get(selectedChannelId)!)}
-                </span>
-                <X className="h-3 w-3" />
-              </button>
-            )}
             <button
               onClick={clearContactFilters}
               className="px-1 text-[11px] text-muted-foreground hover:text-foreground"
@@ -512,24 +458,25 @@ export function ConversationList({
           </div>
         ) : (
           <div className="flex flex-col">
-            {filtered.map((conv) => (
-              <ConversationItem
-                key={conv.id}
-                conversation={conv}
-                channelLabel={
-                  whatsappAccounts.length > 1 && conv.whatsapp_config_id
-                    ? accountsById.get(conv.whatsapp_config_id)
-                      ? formatWhatsAppAccountLabel(
-                          accountsById.get(conv.whatsapp_config_id)!,
-                        )
-                      : null
-                    : null
-                }
-                isActive={conv.id === activeConversationId}
-                onSelect={handleSelect}
-                t={t}
-              />
-            ))}
+            {filtered.map((conv) => {
+              const cfgId = conv.whatsapp_config_id;
+              const scopedNum = cfgId ? scopedNumbersById.get(cfgId) : undefined;
+              const badgeAccount =
+                scope === "all" && whatsappAccounts.length > 1 && cfgId
+                  ? (scopedNum ?? accountsById.get(cfgId) ?? null)
+                  : null;
+              return (
+                <ConversationItem
+                  key={conv.id}
+                  conversation={conv}
+                  account={badgeAccount}
+                  accentColor={badgeAccount ? (scopedNum?.color ?? null) : null}
+                  isActive={conv.id === activeConversationId}
+                  onSelect={handleSelect}
+                  t={t}
+                />
+              );
+            })}
           </div>
         )}
       </ScrollArea>
@@ -538,7 +485,8 @@ export function ConversationList({
         <NewChatDialog
           open={newChatOpen}
           onOpenChange={setNewChatOpen}
-          whatsappAccounts={whatsappAccounts}
+          whatsappAccounts={writableAccounts}
+          initialConfigId={selectedNumber?.id ?? null}
           conversations={conversations}
           onSelectExistingConversation={onSelect}
           onConversationCreated={onConversationStarted}
@@ -550,7 +498,8 @@ export function ConversationList({
 
 interface ConversationItemProps {
   conversation: Conversation;
-  channelLabel?: string | null;
+  account?: NumberBadgeSource | null;
+  accentColor?: string | null;
   isActive: boolean;
   onSelect: (conversation: Conversation) => void;
   t: ReturnType<typeof useTranslations>;
@@ -558,7 +507,8 @@ interface ConversationItemProps {
 
 function ConversationItem({
   conversation,
-  channelLabel,
+  account,
+  accentColor,
   isActive,
   onSelect,
   t,
@@ -584,6 +534,8 @@ function ConversationItem({
       onClick={handleClick}
       className={cn(
         "flex w-full items-start gap-3 px-3 py-3 text-left transition-colors hover:bg-muted/50",
+        accentColor && "border-l-2",
+        accentColor && !isActive && numberColorClass(accentColor).edge,
         isActive && "border-l-2 border-primary bg-muted/70"
       )}
     >
@@ -627,10 +579,9 @@ function ConversationItem({
             />
           </div>
         </div>
-        {channelLabel && (
-          <div className="mt-1 flex items-center gap-1 text-[10px] text-muted-foreground">
-            <Phone className="h-2.5 w-2.5 shrink-0" />
-            <span className="truncate">{channelLabel}</span>
+        {account && (
+          <div className="mt-1">
+            <NumberBadge number={account} size="xs" />
           </div>
         )}
       </div>

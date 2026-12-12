@@ -5,6 +5,12 @@ import { contacts, conversations } from '@/db/schema';
 import { serializeConversation } from '@/db/serializers';
 import { isUuid } from '@/lib/api/v1/pagination';
 import { requireRole, toErrorResponse } from '@/lib/auth/account';
+import {
+  contactVisibilitySql,
+  loadNumberAccess,
+  requireConversationAccess,
+  requireNumberRole,
+} from '@/lib/auth/number-access';
 import { isUniqueViolation } from '@/lib/contacts/dedupe';
 import { getT } from '@/lib/i18n/translate';
 import {
@@ -181,24 +187,10 @@ export const Route = createFileRoute('/api/whatsapp/send')({
                 { status: 404 },
               );
             }
-            const [conv] = await ctx.db
-              .select({ id: conversations.id })
-              .from(conversations)
-              .where(
-                and(
-                  eq(conversations.id, conversationIdInput),
-                  eq(conversations.accountId, ctx.accountId),
-                ),
-              )
-              .limit(1);
-
-            if (!conv) {
-              return Response.json(
-                { error: t('common.conversationNotFound') },
-                { status: 404 },
-              );
-            }
-            conversationId = conv.id;
+            // Sending needs "agent" on the number the thread belongs to.
+            // Unknown and not-yours threads both come back as 404.
+            await requireConversationAccess(ctx, conversationIdInput, 'agent');
+            conversationId = conversationIdInput;
           } else {
             if (!isUuid(contactIdInput)) {
               return Response.json(
@@ -206,6 +198,7 @@ export const Route = createFileRoute('/api/whatsapp/send')({
                 { status: 404 },
               );
             }
+            const numberAccess = await loadNumberAccess(ctx);
             const [contactRow] = await ctx.db
               .select({ id: contacts.id })
               .from(contacts)
@@ -213,6 +206,7 @@ export const Route = createFileRoute('/api/whatsapp/send')({
                 and(
                   eq(contacts.id, contactIdInput),
                   eq(contacts.accountId, ctx.accountId),
+                  contactVisibilitySql(numberAccess, ctx.userId),
                 ),
               )
               .limit(1);
@@ -244,6 +238,8 @@ export const Route = createFileRoute('/api/whatsapp/send')({
                 { status: 400 },
               );
             }
+
+            await requireNumberRole(ctx, config.id ?? null, 'agent');
 
             const resolved = await findOrCreateConversation(
               ctx.db,

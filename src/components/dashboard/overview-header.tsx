@@ -4,7 +4,9 @@ import { useNavigate } from '@tanstack/react-router'
 import { Briefcase, ChevronDown, Plus, Radio, UserPlus, Zap } from 'lucide-react'
 import { useTranslations } from "use-intl"
 
+import { NumberBadge } from '@/components/numbers/number-badge'
 import { buttonVariants } from '@/components/ui/button'
+import { useNumberScope } from '@/hooks/use-number-scope'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -51,6 +53,8 @@ export function OverviewHeader({
   onRangeChange: (range: OverviewRange) => void
 }) {
   const t = useTranslations('Dashboard.overview.header')
+  const tNumbers = useTranslations('Numbers')
+  const { scope, selectedNumber, numbers } = useNumberScope()
   const navigate = useNavigate()
   const formatDuration = useFormatDuration()
   const firstName = name?.trim().split(/\s+/)[0] || null
@@ -72,11 +76,20 @@ export function OverviewHeader({
       <div className="min-w-0">
         {data ? (
           <>
-            <h2 className="text-xl font-semibold tracking-tight text-foreground">
-              {firstName
-                ? t(`greeting.${partOfDay(new Date(now))}`, { name: firstName })
-                : t(`greetingNoName.${partOfDay(new Date(now))}`)}
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-xl font-semibold tracking-tight text-foreground">
+                {firstName
+                  ? t(`greeting.${partOfDay(new Date(now))}`, { name: firstName })
+                  : t(`greetingNoName.${partOfDay(new Date(now))}`)}
+              </h2>
+              {selectedNumber ? (
+                <NumberBadge number={selectedNumber} showRole role={selectedNumber.my_role} />
+              ) : scope === 'all' && numbers.length > 1 ? (
+                <span className="inline-flex items-center rounded-full border border-border bg-muted/60 px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+                  {tNumbers('allMyNumbersCount', { count: numbers.length })}
+                </span>
+              ) : null}
+            </div>
             <p className="mt-1 text-sm text-muted-foreground">{context}</p>
           </>
         ) : (

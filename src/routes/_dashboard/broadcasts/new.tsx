@@ -6,7 +6,9 @@ import { Check } from "lucide-react";
 
 import { apiFetch } from "@/lib/api-client";
 import { getT } from "@/lib/i18n/translate";
-import { useAuth } from "@/hooks/use-auth";
+import { hasMinClientNumberRole, useAuth } from "@/hooks/use-auth";
+import { useNumberScope } from "@/hooks/use-number-scope";
+import { ScopeGate } from "@/components/numbers/scope-gate";
 import type { Broadcast, MessageTemplate, WhatsAppAccountSummary } from "@/types";
 import { sortWhatsAppConfigs } from "@/lib/whatsapp/config-lookup";
 import { Step1ChooseTemplate } from "@/components/broadcasts/step1-choose-template";
@@ -34,7 +36,8 @@ export const Route = createFileRoute("/_dashboard/broadcasts/new")({
 function NewBroadcastPage() {
   const navigate = useNavigate();
   const t = useTranslations("Broadcasts.new");
-  const { user, accountId } = useAuth();
+  const { user, accountId, numberRole } = useAuth();
+  const { selectedNumber } = useNumberScope();
   const { createAndSendBroadcast, isProcessing, progress } =
     useBroadcastSending();
 
@@ -54,10 +57,18 @@ function NewBroadcastPage() {
           configs: (WhatsAppAccountSummary & { created_at?: string })[];
         }>("/api/whatsapp/config?list=1");
         if (cancelled) return;
-        const sorted = sortWhatsAppConfigs(res.configs ?? []);
+        const sorted = sortWhatsAppConfigs(res.configs ?? []).filter((a) =>
+          hasMinClientNumberRole(numberRole(a.id), "agent"),
+        );
         setWhatsappAccounts(sorted);
+        const preferred =
+          selectedNumber?.id && sorted.some((a) => a.id === selectedNumber.id)
+            ? selectedNumber.id
+            : undefined;
         setSelectedConfigId((prev) =>
-          prev && sorted.some((a) => a.id === prev) ? prev : sorted[0]?.id ?? "",
+          prev && sorted.some((a) => a.id === prev)
+            ? prev
+            : (preferred ?? sorted[0]?.id ?? ""),
         );
       } catch {
         // Non-fatal: channel selector stays hidden when configs cannot load.
@@ -66,7 +77,7 @@ function NewBroadcastPage() {
     return () => {
       cancelled = true;
     };
-  }, [accountId]);
+  }, [accountId, numberRole, selectedNumber?.id]);
 
   const [audience, setAudience] = useState<{
     type: "all" | "tags" | "custom_field" | "csv";
@@ -160,7 +171,8 @@ function NewBroadcastPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-8">
+    <ScopeGate>
+      <div className="mx-auto max-w-3xl space-y-8">
       {/* Header */}
       <div>
         <h1 className="text-2xl font-bold text-foreground">{t("title")}</h1>
@@ -282,6 +294,7 @@ function NewBroadcastPage() {
           )}
         </div>
       </div>
-    </div>
+      </div>
+    </ScopeGate>
   );
 }

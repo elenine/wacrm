@@ -22,6 +22,11 @@ import {
 } from "@/db/serializers";
 import { isUuid } from "@/lib/api/v1/pagination";
 import { getCurrentAccount, requireRole, toErrorResponse } from "@/lib/auth/account";
+import {
+  assertContactVisible,
+  contactDeletableSql,
+  loadNumberAccess,
+} from "@/lib/auth/number-access";
 import { isUniqueViolation } from "@/lib/contacts/dedupe";
 import { isPreferredLanguage } from "@/lib/language/preferred-language";
 import { parseInternationalPhone } from "@/lib/whatsapp/phone-utils";
@@ -32,6 +37,7 @@ export const Route = createFileRoute("/api/contacts/$id/")({
       GET: async ({ request, params }) => {
         try {
           const ctx = await getCurrentAccount(request);
+          await assertContactVisible(ctx, params.id);
           if (!isUuid(params.id)) {
             return Response.json(
               { error: "Invalid contact id" },
@@ -145,6 +151,7 @@ export const Route = createFileRoute("/api/contacts/$id/")({
       PATCH: async ({ request, params }) => {
         try {
           const ctx = await requireRole(request, "agent");
+          await assertContactVisible(ctx, params.id);
           if (!isUuid(params.id)) {
             return Response.json(
               { error: "Invalid contact id" },
@@ -298,6 +305,7 @@ export const Route = createFileRoute("/api/contacts/$id/")({
       DELETE: async ({ request, params }) => {
         try {
           const ctx = await requireRole(request, "agent");
+          await assertContactVisible(ctx, params.id);
           if (!isUuid(params.id)) {
             return Response.json(
               { error: "Invalid contact id" },
@@ -305,12 +313,14 @@ export const Route = createFileRoute("/api/contacts/$id/")({
             );
           }
 
+          const delAccess = await loadNumberAccess(ctx);
           const deleted = await ctx.db
             .delete(contacts)
             .where(
               and(
                 eq(contacts.id, params.id),
                 eq(contacts.accountId, ctx.accountId),
+                contactDeletableSql(delAccess, ctx.userId),
               ),
             )
             .returning({ id: contacts.id });

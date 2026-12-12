@@ -35,6 +35,12 @@ import {
   List,
 } from "lucide-react"
 
+import { useAuth } from "@/hooks/use-auth"
+import {
+  canEditRunsOnClient,
+  RunsOnBadges,
+  RunsOnPicker,
+} from "@/components/numbers/runs-on-picker"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -105,6 +111,8 @@ export interface BuilderInitial {
   trigger_type: AutomationTriggerType
   trigger_config: Record<string, unknown>
   is_active: boolean
+  applies_to_all_numbers?: boolean
+  whatsapp_config_ids?: string[]
   steps: BuilderStep[]
 }
 
@@ -664,7 +672,14 @@ function SendTemplateFields({
 export function AutomationBuilder({ initial }: { initial: BuilderInitial }) {
   const navigate = useNavigate()
   const t = useTranslations("Automations.builder")
+  const { isWorkspaceAdmin, numberRole } = useAuth()
   const isEditing = !!initial.id
+  const canEdit =
+    !isEditing ||
+    canEditRunsOnClient(isWorkspaceAdmin, numberRole, {
+      applies_to_all_numbers: initial.applies_to_all_numbers,
+      whatsapp_config_ids: initial.whatsapp_config_ids,
+    })
   const [state, setState] = useState<BuilderInitial>(initial)
   const [saving, setSaving] = useState(false)
   const [expandedId, setExpandedId] = useState<string | null>(null)
@@ -708,6 +723,8 @@ export function AutomationBuilder({ initial }: { initial: BuilderInitial }) {
         trigger_type: state.trigger_type,
         trigger_config: state.trigger_config,
         is_active: state.is_active,
+        applies_to_all_numbers: state.applies_to_all_numbers !== false,
+        whatsapp_config_ids: state.whatsapp_config_ids ?? [],
         steps: toApiSteps(state.steps),
       }
 
@@ -786,7 +803,7 @@ export function AutomationBuilder({ initial }: { initial: BuilderInitial }) {
         </div>
         <Button
           onClick={save}
-          disabled={saving}
+          disabled={saving || !canEdit}
           className="bg-primary text-primary-foreground hover:bg-primary/90"
         >
           {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
@@ -802,8 +819,18 @@ export function AutomationBuilder({ initial }: { initial: BuilderInitial }) {
             <TriggerCard
               type={state.trigger_type}
               config={state.trigger_config}
+              appliesToAll={state.applies_to_all_numbers !== false}
+              selectedIds={state.whatsapp_config_ids ?? []}
+              canEdit={canEdit}
               onTypeChange={(tVal) => patchTop("trigger_type", tVal)}
               onConfigChange={(c) => patchTop("trigger_config", c)}
+              onRunsOnChange={(next) =>
+                setState((s) => ({
+                  ...s,
+                  applies_to_all_numbers: next.appliesToAll,
+                  whatsapp_config_ids: next.selectedIds,
+                }))
+              }
               t={t}
             />
             <StepList
@@ -831,14 +858,22 @@ export function AutomationBuilder({ initial }: { initial: BuilderInitial }) {
 function TriggerCard({
   type,
   config,
+  appliesToAll,
+  selectedIds,
+  canEdit,
   onTypeChange,
   onConfigChange,
+  onRunsOnChange,
   t,
 }: {
   type: AutomationTriggerType
   config: Record<string, unknown>
+  appliesToAll: boolean
+  selectedIds: string[]
+  canEdit: boolean
   onTypeChange: (t: AutomationTriggerType) => void
   onConfigChange: (c: Record<string, unknown>) => void
+  onRunsOnChange: (next: { appliesToAll: boolean; selectedIds: string[] }) => void
   t: ReturnType<typeof useTranslations>
 }) {
   const [open, setOpen] = useState(false)
@@ -859,6 +894,9 @@ function TriggerCard({
             <div className="text-[11px] uppercase tracking-wide text-blue-300">{t("trigger")}</div>
             <div className="truncate text-sm font-medium text-foreground">
               {t(`triggers.${type}.label`)}
+            </div>
+            <div className="mt-1">
+              <RunsOnBadges appliesToAll={appliesToAll} selectedIds={selectedIds} />
             </div>
           </div>
           <ChevronDown
@@ -926,6 +964,14 @@ function TriggerCard({
                 </p>
               </div>
             )}
+            <div className="border-t border-border pt-3">
+              <RunsOnPicker
+                appliesToAll={appliesToAll}
+                selectedIds={selectedIds}
+                disabled={!canEdit}
+                onChange={onRunsOnChange}
+              />
+            </div>
           </div>
         )}
       </div>

@@ -4,6 +4,13 @@ import { broadcasts, whatsappConfig } from "@/db/schema";
 import { serializeBroadcast } from "@/db/serializers";
 import { isUuid } from "@/lib/api/v1/pagination";
 import { getCurrentAccount, requireRole, toErrorResponse } from "@/lib/auth/account";
+import {
+  configFilterSql,
+  loadNumberAccess,
+  readRequestedScope,
+  requireNumberRole,
+  resolveScope,
+} from "@/lib/auth/number-access";
 
 export const Route = createFileRoute("/api/broadcasts/")({
   server: {
@@ -11,10 +18,17 @@ export const Route = createFileRoute("/api/broadcasts/")({
       GET: async ({ request }) => {
         try {
           const ctx = await getCurrentAccount(request);
+          const access = await loadNumberAccess(ctx);
+          const scope = resolveScope(access, readRequestedScope(request));
           const rows = await ctx.db
             .select()
             .from(broadcasts)
-            .where(eq(broadcasts.accountId, ctx.accountId))
+            .where(
+              and(
+                eq(broadcasts.accountId, ctx.accountId),
+                configFilterSql(broadcasts.whatsappConfigId, access, scope),
+              ),
+            )
             .orderBy(desc(broadcasts.createdAt));
 
           return Response.json({
@@ -88,6 +102,10 @@ export const Route = createFileRoute("/api/broadcasts/")({
             }
             whatsappConfigId = cfg.id;
           }
+
+          // Creating / sending needs "agent" on the number it goes out from
+          // (no number chosen = the workspace default number).
+          await requireNumberRole(ctx, whatsappConfigId, "agent");
 
           const allowedStatus =
             body?.status === "sending" ||

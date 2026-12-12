@@ -18,6 +18,8 @@ export interface FlowUpdateInput {
   trigger_config?: Record<string, unknown>;
   entry_node_id?: string | null;
   fallback_policy?: Record<string, unknown>;
+  applies_to_all_numbers?: boolean;
+  whatsapp_config_ids?: string[];
 }
 
 /**
@@ -117,6 +119,13 @@ export async function replaceFlowGraph(
       flowUpdate.fallback_policy !== undefined
     ) {
       patch.fallbackPolicy = flowUpdate.fallback_policy;
+    }
+
+    if (flowUpdate.applies_to_all_numbers !== undefined) {
+      patch.appliesToAllNumbers = flowUpdate.applies_to_all_numbers;
+    }
+    if (flowUpdate.whatsapp_config_ids !== undefined) {
+      patch.whatsappConfigIds = flowUpdate.whatsapp_config_ids;
     }
 
     await tx

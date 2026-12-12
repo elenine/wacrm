@@ -50,9 +50,17 @@ function makeDb() {
   const db = {
     execute: async (query: unknown) => {
       const text = extractSqlText(query);
+      if (text.includes("match_ai_knowledge_semantic_scoped")) {
+        state.rpcCalls.push("match_ai_knowledge_semantic_scoped");
+        return { rows: state.semantic };
+      }
       if (text.includes("match_ai_knowledge_semantic")) {
         state.rpcCalls.push("match_ai_knowledge_semantic");
         return { rows: state.semantic };
+      }
+      if (text.includes("match_ai_knowledge_fts_scoped")) {
+        state.rpcCalls.push("match_ai_knowledge_fts_scoped");
+        return { rows: state.fts };
       }
       if (text.includes("match_ai_knowledge_fts")) {
         state.rpcCalls.push("match_ai_knowledge_fts");
@@ -179,6 +187,25 @@ describe("retrieveKnowledge", () => {
       "match_ai_knowledge_fts",
     ]);
   });
+
+  it("calls the scoped RPCs when whatsappConfigId is provided", async () => {
+    const { db, state } = makeDb();
+    state.semantic = [{ id: "s1", content: "S1" }];
+    state.fts = [{ id: "f1", content: "F1" }];
+    const out = await retrieveKnowledge(
+      db,
+      "acct",
+      { embeddingsApiKey: "sk-x" },
+      "q",
+      3,
+      "cfg-1",
+    );
+    expect(out).toEqual(["S1", "F1"]);
+    expect(state.rpcCalls).toEqual([
+      "match_ai_knowledge_semantic_scoped",
+      "match_ai_knowledge_fts_scoped",
+    ]);
+  });
 });
 
 describe("ingestDocument", () => {
@@ -285,5 +312,15 @@ describe("ingestDocument", () => {
     );
     expect(state.events.filter((e) => e === "delete")).toHaveLength(3);
     expect(state.deletedIds).toHaveLength(250);
+  });
+
+  it("propagates whatsappConfigId onto inserted chunks (null when omitted)", async () => {
+    const a = makeDb();
+    await ingestDocument(a.db, "acct", { embeddingsApiKey: null }, "doc-1", "hello");
+    expect(a.state.inserted![0].whatsappConfigId).toBeNull();
+
+    const b = makeDb();
+    await ingestDocument(b.db, "acct", { embeddingsApiKey: null }, "doc-2", "hello", "cfg-1");
+    expect(b.state.inserted![0].whatsappConfigId).toBe("cfg-1");
   });
 });

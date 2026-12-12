@@ -29,6 +29,8 @@ import {
   Mail,
   MailX,
   Plus,
+  ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   UsersRound,
 } from 'lucide-react';
@@ -56,25 +58,37 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
 import { useTranslations } from "use-intl";
 import { RequireRole } from '@/components/auth/require-role';
-import { useAuth } from '@/hooks/use-auth';
+import { useAuth, type ClientNumberRole } from '@/hooks/use-auth';
 import { usePresence } from '@/hooks/use-presence';
+import { apiFetch, ApiClientError } from '@/lib/api-client';
 import type { AccountRole } from '@/lib/auth/roles';
 import { presenceLabel, summarize } from '@/lib/presence';
 import {
   PRESENCE_DOT_CLASS,
   PresenceDot,
 } from '@/components/presence/presence-dot';
-import { InviteMemberDialog } from './invite-member-dialog';
+import { NumberBadge } from '@/components/numbers/number-badge';
+import { AddUserDialog } from './add-user-dialog';
+import {
+  grantsRecordToArray,
+  NumberAccessMatrix,
+} from './number-access-matrix';
 import { SettingsPanelHead } from './settings-panel-head';
 import { ROLE_META } from './role-meta';
+
+interface MemberAccessGrant {
+  whatsapp_config_id: string;
+  role: ClientNumberRole;
+}
 
 interface Member {
   user_id: string;
@@ -82,6 +96,8 @@ interface Member {
   email: string | null;
   avatar_url: string | null;
   role: AccountRole;
+  workspace_role?: 'owner' | 'admin' | 'member';
+  number_access?: MemberAccessGrant[];
   joined_at: string;
 }
 
@@ -89,24 +105,12 @@ interface Invitation {
   id: string;
   role: 'admin' | 'agent' | 'viewer';
   label: string | null;
+  number_access?: MemberAccessGrant[];
   created_at: string;
   expires_at: string;
 }
 
-// These roles are translated via `useTranslations("Settings.roles")` where they are used.
-const EDITABLE_ROLES: { value: AccountRole }[] = [
-  { value: 'admin' },
-  { value: 'agent' },
-  { value: 'viewer' },
-];
-
-// Per-role chip metadata (icon / label / colour) lives in the shared
-// ROLE_META module so this roster and the Overview identity chip can't
-// drift. The colour scale runs amber (owner — scarce, immutable) →
-// primary (admin) → muted (agent / viewer).
-
 function fmtDate(iso: string): string {
-  // Match the rest of the dashboard's locale-light formatting.
   const d = new Date(iso);
   return d.toLocaleDateString(undefined, {
     year: 'numeric',
@@ -127,7 +131,8 @@ function fmtExpiresIn(iso: string, t: (key: string, values?: Record<string, stri
 export function MembersTab() {
   const t = useTranslations('Settings.members');
   const tRoles = useTranslations('Settings.roles');
-  const { user, canManageMembers } = useAuth();
+  const tAdd = useTranslations('Settings.addUser');
+  const { user, canManageMembers, numbers, refreshProfile } = useAuth();
   const { getPresence, getRow, now } = usePresence();
 
   const [members, setMembers] = useState<Member[]>([]);
@@ -139,6 +144,18 @@ export function MembersTab() {
   const [pendingMemberAction, setPendingMemberAction] = useState<string | null>(
     null,
   );
+
+  // Edit access sheet state
+  const [editingMember, setEditingMember] = useState<Member | null>(null);
+  const [editWorkspaceRole, setEditWorkspaceRole] = useState<'admin' | 'member'>(
+    'member',
+  );
+  const [editGrants, setEditGrants] = useState<
+    Record<string, ClientNumberRole | 'none'>
+  >({});
+  const [savingAccess, setSavingAccess] = useState(false);
+
+  const numbersById = new Map(numbers.map((n) => [n.id, n]));
 
   const loadEverything = useCallback(async () => {
     try {
@@ -184,53 +201,51 @@ export function MembersTab() {
     void loadEverything();
   }, [loadEverything]);
 
-  async function handleRoleChange(member: Member, nextRole: AccountRole) {
-    if (member.role === nextRole) return;
-    // Optimistic update — flip the dropdown immediately so the UI
-    // feels snappy. If the server PATCH fails we revert below so
-    // the dropdown doesn't lie about the persisted state.
-    const previousRole = member.role;
-    setPendingMemberAction(member.user_id);
-    setMembers((prev) =>
-      prev.map((m) =>
-        m.user_id === member.user_id ? { ...m, role: nextRole } : m,
-      ),
-    );
+  function openEditAccess(member: Member) {
+    setEditingMember(member);
+    const wsRole =
+      member.workspace_role === 'admin' || member.role === 'admin'
+        ? 'admin'
+        : 'member';
+    setEditWorkspaceRole(wsRole);
+    const map: Record<string, ClientNumberRole | 'none'> = {};
+    for (const n of numbers) map[n.id] = 'none';
+    for (const g of member.number_access ?? []) {
+      map[g.whatsapp_config_id] = g.role;
+    }
+    setEditGrants(map);
+  }
+
+  async function handleSaveAccess() {
+    if (!editingMember) return;
+    const grantsArr = grantsRecordToArray(editGrants);
+    if (editWorkspaceRole === 'member' && grantsArr.length === 0) {
+      toast.error(tAdd('memberNeedsOneNumber'));
+      return;
+    }
+    setSavingAccess(true);
     try {
-      const res = await fetch(`/api/account/members/${member.user_id}`, {
-        method: 'PATCH',
+      await apiFetch(`/api/account/member-access/${editingMember.user_id}`, {
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ role: nextRole }),
+        body: JSON.stringify({
+          workspace_role: editWorkspaceRole,
+          numbers: editWorkspaceRole === 'admin' ? [] : grantsArr,
+        }),
       });
-      if (!res.ok) {
-        // Revert the optimistic flip. The toast on its own wasn't
-        // enough — the dropdown was left showing the new role
-        // forever, so the next interaction operated on a wrong
-        // baseline (re-trying the same change would no-op via the
-        // `member.role === nextRole` guard at the top).
-        setMembers((prev) =>
-          prev.map((m) =>
-            m.user_id === member.user_id ? { ...m, role: previousRole } : m,
-          ),
-        );
-        const payload = (await res.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        toast.error(payload.error || t('updateRoleFailed'));
-        return;
-      }
-      toast.success(t('updatedToast', { name: member.full_name || t('unnamed'), role: tRoles(nextRole) }));
-    } catch (err) {
-      // Same revert on network failure.
-      setMembers((prev) =>
-        prev.map((m) =>
-          m.user_id === member.user_id ? { ...m, role: previousRole } : m,
-        ),
+      toast.success(
+        t('accessSavedToast', {
+          name: editingMember.full_name || t('unnamed'),
+        }),
       );
-      console.error('[MembersTab] role change error:', err);
-      toast.error(t('networkError'));
+      setEditingMember(null);
+      await Promise.all([loadEverything(), refreshProfile()]);
+    } catch (err) {
+      toast.error(
+        err instanceof ApiClientError ? err.message : t('updateRoleFailed'),
+      );
     } finally {
-      setPendingMemberAction(null);
+      setSavingAccess(false);
     }
   }
 
@@ -299,14 +314,12 @@ export function MembersTab() {
           <RequireRole min="admin">
             <Button onClick={() => setInviteOpen(true)}>
               <Plus className="size-4" />
-              {t('inviteMember')}
+              {t('addUserBtn')}
             </Button>
           </RequireRole>
         }
       />
 
-      {/* Live presence summary across the roster. Updates without a
-          full refresh as heartbeats and the local re-derive tick land. */}
       {members.length > 0 &&
         (() => {
           const counts = summarize(members.map((m) => getPresence(m.user_id)));
@@ -340,6 +353,11 @@ export function MembersTab() {
               const RoleIcon = roleMeta.icon;
               const isSelf = member.user_id === user?.id;
               const isOwnerRow = member.role === 'owner';
+              const isAdminRow =
+                member.workspace_role === 'owner' ||
+                member.workspace_role === 'admin' ||
+                member.role === 'owner' ||
+                member.role === 'admin';
               const isBusy = pendingMemberAction === member.user_id;
               const presence = getPresence(member.user_id);
               const presenceRow = getRow(member.user_id);
@@ -348,15 +366,11 @@ export function MembersTab() {
                 presenceRow?.last_seen_at ?? null,
                 now,
               );
+              const grants = member.number_access ?? [];
 
               return (
                 <li
                   key={member.user_id}
-                  // Mobile: stack identity (avatar+name+email) above the
-                  // role/remove actions so the role dropdown's fixed
-                  // 128px width doesn't force the name into a 50-pixel
-                  // truncation. Desktop (sm+): everything inline as
-                  // before.
                   className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:gap-4"
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-4">
@@ -375,10 +389,6 @@ export function MembersTab() {
                                 .charAt(0)
                                 .toUpperCase()}
                             </AvatarFallback>
-                            {/* role+label so screen readers announce
-                                presence — the hover tooltip alone isn't
-                                reachable by keyboard/AT on a non-focusable
-                                avatar. */}
                             <AvatarBadge
                               role="img"
                               aria-label={presenceText}
@@ -391,7 +401,7 @@ export function MembersTab() {
                     </Tooltip>
 
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="truncate text-sm font-medium text-foreground">
                           {member.full_name || t('unnamed')}
                         </span>
@@ -400,70 +410,67 @@ export function MembersTab() {
                             {t('you')}
                           </Badge>
                         )}
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${roleMeta.className}`}
+                        >
+                          <RoleIcon className="size-3" />
+                          {isAdminRow ? tRoles(member.role) : t('memberTier')}
+                        </span>
                       </div>
                       {member.email && (
                         <p className="truncate text-xs text-muted-foreground">
                           {member.email}
                         </p>
                       )}
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        {isAdminRow ? (
+                          <Badge variant="outline" className="gap-1 text-[10px]">
+                            <ShieldCheck className="size-3" />
+                            {t('allNumbersBadge')}
+                          </Badge>
+                        ) : grants.length === 0 ? (
+                          <span className="text-xs text-muted-foreground">
+                            {t('noNumbersGranted')}
+                          </span>
+                        ) : (
+                          grants.map((g) => {
+                            const num = numbersById.get(g.whatsapp_config_id) ?? {
+                              id: g.whatsapp_config_id,
+                              label: g.whatsapp_config_id.slice(0, 6),
+                              color: 'slate',
+                            };
+                            return (
+                              <NumberBadge
+                                key={g.whatsapp_config_id}
+                                number={num}
+                                size="xs"
+                                showRole
+                                role={g.role}
+                              />
+                            );
+                          })
+                        )}
+                      </div>
                     </div>
                   </div>
 
-                  {/* Joined date stays desktop-only. The mobile row's
-                      vertical density makes the joined date noise. */}
                   <div className="hidden sm:block text-right text-xs text-muted-foreground">
                     {t('joined', { date: fmtDate(member.joined_at) })}
                   </div>
 
-                  {/* Actions cluster. On mobile this is its own row
-                      below the identity block; on desktop it sits
-                      inline. Items align to the start on mobile so the
-                      role dropdown lines up under the avatar. */}
-                  <div className="flex items-center gap-2 sm:gap-3">
-                    {/* Role display / editor. Inline Select is admin+
-                        only AND not allowed on the owner row (owner
-                        changes go through transfer, which lands later). */}
+                  <div className="flex items-center gap-2 sm:gap-2">
                     {canManageMembers && !isOwnerRow && !isSelf ? (
-                      <Select
-                        value={member.role}
-                        onValueChange={(v) =>
-                          // Base UI Select can emit null on clear. We
-                          // don't expose a clear affordance, so the
-                          // guard is defensive — but the typed
-                          // signature requires it.
-                          v && handleRoleChange(member, v as AccountRole)
-                        }
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openEditAccess(member)}
+                        disabled={isBusy}
                       >
-                        <SelectTrigger
-                          className="w-32 bg-muted border-border text-foreground"
-                          disabled={isBusy}
-                        >
-                          <SelectValue>{tRoles(member.role)}</SelectValue>
-                        </SelectTrigger>
-                        <SelectContent>
-                          {EDITABLE_ROLES.map((r) => (
-                            <SelectItem key={r.value} value={r.value}>
-                              {tRoles(r.value)}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    ) : (
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium ${roleMeta.className}`}
-                      >
-                        <RoleIcon className="size-3.5" />
-                        {tRoles(member.role)}
-                      </span>
-                    )}
+                        <SlidersHorizontal className="size-3.5" />
+                        {t('editAccess')}
+                      </Button>
+                    ) : null}
 
-                    {/* Remove. Admin+ only; never on the owner row;
-                        never on yourself. Pre-polish styling was
-                        neutral-default + red-on-hover — the
-                        destructive intent was invisible until the
-                        user moused over. Now red is the default
-                        state with a darker shade on hover so the
-                        affordance reads at-a-glance. */}
                     {canManageMembers && !isOwnerRow && !isSelf && (
                       <Button
                         variant="outline"
@@ -495,11 +502,6 @@ export function MembersTab() {
               {invitations.length}
             </Badge>
           </div>
-          {/* P10 — make the no-resend design explicit. Admins were
-              confused why the pending list shows roles + expiry but
-              no "copy link again" button. Stating the constraint up
-              front (rather than letting the user discover it by
-              looking for a button) keeps it from feeling like a bug. */}
           {invitations.length > 0 ? (
             <p className="mb-3 text-xs text-muted-foreground">
               {t('inviteHint')}
@@ -525,13 +527,14 @@ export function MembersTab() {
                   {invitations.map((inv) => {
                     const inviteRoleMeta = ROLE_META[inv.role];
                     const InviteRoleIcon = inviteRoleMeta.icon;
+                    const invGrants = inv.number_access ?? [];
                     return (
                     <li
                       key={inv.id}
-                      className="flex items-center gap-4 px-4 py-3"
+                      className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:gap-4"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="text-sm font-medium text-foreground">
                             {inv.label || t('untitledInvite')}
                           </span>
@@ -539,18 +542,34 @@ export function MembersTab() {
                             className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${inviteRoleMeta.className}`}
                           >
                             <InviteRoleIcon className="size-3" />
-                            {tRoles(inv.role)}
+                            {inv.role === 'admin' ? tRoles(inv.role) : t('memberTier')}
                           </span>
                         </div>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
+                        {inv.role !== 'admin' && invGrants.length > 0 ? (
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {invGrants.map((g) => {
+                              const num = numbersById.get(g.whatsapp_config_id) ?? {
+                                id: g.whatsapp_config_id,
+                                label: g.whatsapp_config_id.slice(0, 6),
+                                color: 'slate',
+                              };
+                              return (
+                                <NumberBadge
+                                  key={g.whatsapp_config_id}
+                                  number={num}
+                                  size="xs"
+                                  showRole
+                                  role={g.role}
+                                />
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                        <p className="mt-1 text-xs text-muted-foreground">
                           {t('created', { date: fmtDate(inv.created_at) })} · {fmtExpiresIn(inv.expires_at, t)}
                         </p>
                       </div>
 
-                      {/* Revoke: red default state, mirrors the
-                          members-tab Remove button. Pre-polish version
-                          read as a neutral secondary button until
-                          hover. */}
                       <Button
                         variant="outline"
                         size="sm"
@@ -570,11 +589,70 @@ export function MembersTab() {
         </div>
       </RequireRole>
 
-      <InviteMemberDialog
+      <AddUserDialog
         open={inviteOpen}
         onOpenChange={setInviteOpen}
         onCreated={loadEverything}
       />
+
+      {/* Edit Access Sheet */}
+      <Sheet
+        open={editingMember !== null}
+        onOpenChange={(open) => {
+          if (!open) setEditingMember(null);
+        }}
+      >
+        <SheetContent className="sm:max-w-md overflow-y-auto">
+          <SheetHeader>
+            <SheetTitle>
+              {t('editAccessTitle', {
+                name: editingMember?.full_name || t('unnamed'),
+              })}
+            </SheetTitle>
+            <SheetDescription>
+              {editingMember?.email || t('editAccessDesc')}
+            </SheetDescription>
+          </SheetHeader>
+
+          <div className="px-4 py-2">
+            <NumberAccessMatrix
+              numbers={numbers}
+              workspaceRole={editWorkspaceRole}
+              onWorkspaceRoleChange={setEditWorkspaceRole}
+              grants={editGrants}
+              onGrantChange={(id, r) =>
+                setEditGrants((prev) => ({ ...prev, [id]: r }))
+              }
+              onSelectAllAgent={() => {
+                const all: Record<string, ClientNumberRole> = {};
+                for (const n of numbers) all[n.id] = 'agent';
+                setEditGrants(all);
+              }}
+            />
+          </div>
+
+          <SheetFooter className="border-t border-border pt-4">
+            <Button
+              variant="outline"
+              onClick={() => setEditingMember(null)}
+              disabled={savingAccess}
+            >
+              {t('cancel')}
+            </Button>
+            <Button
+              onClick={() => void handleSaveAccess()}
+              disabled={
+                savingAccess ||
+                (editWorkspaceRole === 'member' &&
+                  grantsRecordToArray(editGrants).length === 0)
+              }
+            >
+              {savingAccess ? <Loader2 className="size-4 animate-spin" /> : null}
+              {t('saveAccess')}
+            </Button>
+          </SheetFooter>
+        </SheetContent>
+      </Sheet>
 
       <Dialog
         open={removingMember !== null}

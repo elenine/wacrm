@@ -5,7 +5,17 @@ import { toast } from 'sonner';
 import { useTranslations } from "use-intl";
 import { Bot, RotateCcw, Send, Loader2, UserCircle2, ArrowRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { hasMinClientNumberRole, useAuth } from '@/hooks/use-auth';
+import { useNumberScope } from '@/hooks/use-number-scope';
+import { NumberBadge, numberDisplayName } from '@/components/numbers/number-badge';
 import { Button } from '@/components/ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 
 interface Turn {
   role: 'user' | 'assistant';
@@ -16,6 +26,23 @@ interface Turn {
 
 export function AiPlayground({ onGoToSetup }: { onGoToSetup?: () => void }) {
   const t = useTranslations('Agents.playground');
+  const { isWorkspaceAdmin } = useAuth();
+  const { selectedNumber, numbers } = useNumberScope();
+  const managedNumbers = numbers.filter((n) =>
+    hasMinClientNumberRole(n.my_role, 'manager'),
+  );
+  const [manualConfigId, setManualConfigId] = useState<string>('');
+  const activeNumber =
+    selectedNumber ??
+    (!isWorkspaceAdmin
+      ? (managedNumbers.find((n) => n.id === manualConfigId) ??
+        managedNumbers[0] ??
+        null)
+      : null);
+  const canTestPlayground = isWorkspaceAdmin
+    ? !selectedNumber || hasMinClientNumberRole(selectedNumber.my_role, 'manager')
+    : activeNumber !== null &&
+      hasMinClientNumberRole(activeNumber.my_role, 'manager');
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
@@ -27,7 +54,7 @@ export function AiPlayground({ onGoToSetup }: { onGoToSetup?: () => void }) {
 
   const send = async () => {
     const text = input.trim();
-    if (!text || sending) return;
+    if (!text || sending || !canTestPlayground) return;
 
     const next: Turn[] = [...turns, { role: 'user', content: text }];
     setTurns(next);
@@ -37,9 +64,10 @@ export function AiPlayground({ onGoToSetup }: { onGoToSetup?: () => void }) {
       const res = await fetch('/api/ai/playground', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        // Send only role+content — the server ignores anything else.
+        // Send only role+content (+ optional scoped number) — the server ignores anything else.
         body: JSON.stringify({
           messages: next.map((t) => ({ role: t.role, content: t.content })),
+          ...(activeNumber ? { whatsapp_config_id: activeNumber.id } : {}),
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -89,13 +117,34 @@ export function AiPlayground({ onGoToSetup }: { onGoToSetup?: () => void }) {
   return (
     <div className="flex h-[60vh] min-h-[420px] flex-col rounded-xl border border-border bg-card">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-border px-4 py-3">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
           <Bot className="h-4 w-4 text-primary" />
           <span className="text-sm font-medium text-foreground">{t('title')}</span>
-          <span className="text-xs text-muted-foreground">
-            {t('subtitle')}
-          </span>
+          {activeNumber ? (
+            <NumberBadge number={activeNumber} size="xs" />
+          ) : (
+            <span className="text-xs text-muted-foreground">
+              {t('subtitle')}
+            </span>
+          )}
+          {!selectedNumber && !isWorkspaceAdmin && managedNumbers.length > 1 && (
+            <Select
+              value={activeNumber?.id ?? ''}
+              onValueChange={(v) => v && setManualConfigId(v)}
+            >
+              <SelectTrigger className="h-7 w-44 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {managedNumbers.map((n) => (
+                  <SelectItem key={n.id} value={n.id}>
+                    {numberDisplayName(n)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
         </div>
         <Button
           variant="ghost"
@@ -182,14 +231,15 @@ export function AiPlayground({ onGoToSetup }: { onGoToSetup?: () => void }) {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={t('placeholder')}
+          disabled={!canTestPlayground}
+          placeholder={canTestPlayground ? t('placeholder') : t('managerRequired')}
           rows={1}
-          className="flex-1 resize-none rounded-xl border border-border bg-muted px-4 py-2.5 text-sm text-foreground placeholder-muted-foreground outline-none focus:border-primary/50"
+          className="flex-1 resize-none rounded-xl border border-border bg-muted px-4 py-2.5 text-sm text-foreground placeholder-muted-foreground outline-none focus:border-primary/50 disabled:opacity-60"
         />
         <Button
           size="sm"
           onClick={send}
-          disabled={!input.trim() || sending}
+          disabled={!input.trim() || sending || !canTestPlayground}
           className="h-9 w-9 shrink-0 p-0"
         >
           {sending ? (

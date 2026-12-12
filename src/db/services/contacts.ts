@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import type { Db } from "@/db";
 import { contactTags, tags } from "@/db/schema/crm";
 import { serializeTag } from "@/db/serializers";
@@ -30,6 +30,8 @@ export async function filterContactsByTags(
     search?: string | null;
     limit: number;
     offset: number;
+    /** Extra predicate on the aliased `c` contacts table (visibility). */
+    extraWhere?: SQL;
   },
 ): Promise<{ contacts: FilteredContactRow[]; totalCount: number }> {
   if (args.tagIds.length === 0) {
@@ -53,6 +55,7 @@ export async function filterContactsByTags(
       JOIN contact_tags ct ON ct.contact_id = c.id
       WHERE c.account_id = ${args.accountId}::uuid
         AND ct.tag_id = ANY(${tagArraySql})
+        AND ${args.extraWhere ?? sql`TRUE`}
         AND (
           ${searchPattern}::text IS NULL
           OR c.name ILIKE ${searchPattern}

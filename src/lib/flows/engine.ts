@@ -24,6 +24,7 @@ import { incrementFlowExecutionCount } from "@/db/services/flows";
 import { isUuid } from "@/lib/api/v1/pagination";
 import { runAutomationsForTrigger } from "@/lib/automations/engine";
 import { MAX_TAG_CHAIN_DEPTH } from "@/lib/contacts/tag-chain";
+import { runsOnNumber } from "@/lib/numbers/runs-on";
 import { publishRealtimeEvent } from "@/lib/realtime/publish";
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
 import {
@@ -296,6 +297,10 @@ async function findEntryFlow(
   accountId: string,
   message: ParsedInbound,
   isFirstInbound: boolean,
+  opts?: {
+    whatsappConfigId?: string | null;
+    welcomeFlowId?: string | null;
+  },
 ): Promise<FlowRow | null> {
   const candidates = entryTriggerTexts(message);
 
@@ -305,8 +310,16 @@ async function findEntryFlow(
     .where(and(eq(flows.accountId, accountId), eq(flows.status, "active")))
     .orderBy(asc(flows.createdAt));
 
-  for (const row of rows) {
-    const flow = serializeFlow(row) as unknown as FlowRow;
+  const eligible = rows
+    .map((r) => serializeFlow(r) as unknown as FlowRow)
+    .filter((f) => runsOnNumber(f, opts?.whatsappConfigId));
+
+  if (isFirstInbound && opts?.welcomeFlowId) {
+    const welcome = eligible.find((f) => f.id === opts.welcomeFlowId);
+    if (welcome) return welcome;
+  }
+
+  for (const flow of eligible) {
     if (flow.trigger_type === "keyword") {
       const cfg = flow.trigger_config as KeywordTriggerConfig;
       if (candidates.some((text) => matchesKeywordTrigger(text, cfg))) {
@@ -1015,6 +1028,10 @@ export async function dispatchInboundToFlows(
       input.accountId,
       input.message,
       input.isFirstInboundMessage,
+      {
+        whatsappConfigId: input.whatsappConfigId,
+        welcomeFlowId: input.welcomeFlowId,
+      },
     );
     if (!flow || !flow.entry_node_id) {
       return { consumed: false, outcome: "no_match" };

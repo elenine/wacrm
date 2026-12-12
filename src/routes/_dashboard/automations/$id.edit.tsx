@@ -44,6 +44,8 @@ function EditAutomationPage() {
           trigger_type: AutomationTriggerType;
           trigger_config?: BuilderInitial["trigger_config"] | null;
           is_active?: boolean | null;
+          applies_to_all_numbers?: boolean | null;
+          whatsapp_config_ids?: string[] | null;
         };
         steps?: ServerStepNode[];
       };
@@ -55,6 +57,10 @@ function EditAutomationPage() {
         trigger_type: body.automation.trigger_type as AutomationTriggerType,
         trigger_config: body.automation.trigger_config ?? {},
         is_active: !!body.automation.is_active,
+        applies_to_all_numbers: body.automation.applies_to_all_numbers !== false,
+        whatsapp_config_ids: Array.isArray(body.automation.whatsapp_config_ids)
+          ? body.automation.whatsapp_config_ids
+          : [],
         steps: fromServerSteps((body.steps ?? []) as ServerStepNode[]),
       });
     }

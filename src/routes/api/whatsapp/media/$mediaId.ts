@@ -2,6 +2,11 @@ import { and, eq } from 'drizzle-orm';
 import { createFileRoute } from '@tanstack/react-router';
 import { conversations, messages } from '@/db/schema';
 import { getCurrentAccount, toErrorResponse } from '@/lib/auth/account';
+import {
+  hasMinNumberRole,
+  loadNumberAccess,
+  roleOnNumber,
+} from '@/lib/auth/number-access';
 import { getT } from '@/lib/i18n/translate';
 import { mediaProxyHeaders } from '@/lib/media/proxy-response-headers';
 import {
@@ -40,9 +45,12 @@ export const Route = createFileRoute('/api/whatsapp/media/$mediaId')({
             'config_id',
           );
 
-          const { configs, error: configError } = await listWhatsAppConfigs(
-            ctx.db,
-            ctx.accountId,
+          const { configs: allConfigs, error: configError } =
+            await listWhatsAppConfigs(ctx.db, ctx.accountId);
+          const access = await loadNumberAccess(ctx);
+          // Members can only use credentials of numbers they can see.
+          const configs = allConfigs.filter(
+            (c) => c.id && access.roles.has(c.id),
           );
 
           if (configError || configs.length === 0) {
@@ -53,7 +61,7 @@ export const Route = createFileRoute('/api/whatsapp/media/$mediaId')({
           }
 
           let preferredConfigId = requestedConfigId;
-          if (!preferredConfigId && configs.length > 1) {
+          {
             const [msgRow] = await ctx.db
               .select({ whatsappConfigId: conversations.whatsappConfigId })
               .from(messages)
@@ -68,7 +76,25 @@ export const Route = createFileRoute('/api/whatsapp/media/$mediaId')({
                 ),
               )
               .limit(1);
-            preferredConfigId = msgRow?.whatsappConfigId ?? null;
+            // A stored media URL must belong to a thread the caller can see.
+            // Unknown media is only served to admins.
+            if (msgRow) {
+              if (!hasMinNumberRole(roleOnNumber(access, msgRow.whatsappConfigId), 'viewer')) {
+                return Response.json(
+                  { error: t('media.fetchFailed') },
+                  { status: 404 },
+                );
+              }
+              if (!requestedConfigId || !access.isAdmin) {
+                preferredConfigId =
+                  msgRow.whatsappConfigId ?? access.defaultConfigId;
+              }
+            } else if (!access.isAdmin) {
+              return Response.json(
+                { error: t('media.fetchFailed') },
+                { status: 404 },
+              );
+            }
           }
 
           const candidates = preferredConfigId
